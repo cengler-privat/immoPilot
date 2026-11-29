@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Building2,
+  CalendarClock,
   Check,
   Clock,
   ExternalLink,
@@ -14,15 +15,25 @@ import {
   RotateCcw,
   Send,
   Sparkles,
+  Trash2,
   Users,
   X,
 } from 'lucide-react';
-import { MultiSourceUploader } from '../components/MultiSourceUploader';
+import { BankAbgleichCard } from '../components/BankAbgleichCard';
+import { FristenDrawer } from '../components/FristenDrawer';
+import { SpeechInputButton } from '../components/SpeechInputButton';
+import { UploadPlusMenu } from '../components/UploadPlusMenu';
 import { ZuordnungsKarte } from '../components/ZuordnungsKarte';
-import { analyzeEmailEntry, analyzeUploadedDocument, type EmailKiAnalysis } from '../services/geminiService';
+import {
+  analyzeBankStatement,
+  analyzeEmailEntry,
+  analyzeUploadedDocument,
+  type EmailKiAnalysis,
+} from '../services/geminiService';
+import { fileToUploadedSource } from '../services/googlePicker';
 import { useImmo } from '../store/useImmoStore';
-import type { DocumentAnalysisResult, UploadedSourceFile } from '../types/immo';
-import { formatDateDe, formatDateTimeDe, formatEur, isMieterAktiv } from '../utils/format';
+import type { BankAbgleichResult, DocumentAnalysisResult, UploadedSourceFile } from '../types/immo';
+import { formatDateDe, formatDateTimeDe, formatEur, isMieterAktiv, todayIso } from '../utils/format';
 
 interface KiHubViewProps {
   onOpenSettings: () => void;
@@ -44,6 +55,7 @@ export function KiHubView({ onOpenSettings, onNavigate }: KiHubViewProps) {
     executeKiCommand,
     bookAnalyzedDocument,
     undoProtokollEntry,
+    deleteProtokollEntry,
     fetchGmailInbox,
     updateEmailAnalysis,
     adoptEmailEntry,
@@ -55,6 +67,9 @@ export function KiHubView({ onOpenSettings, onNavigate }: KiHubViewProps) {
   const [cmdFeedback, setCmdFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [analyzingFile, setAnalyzingFile] = useState(false);
+  const [isDraggingHub, setIsDraggingHub] = useState(false);
+  const [fristenOpen, setFristenOpen] = useState(false);
+  const [bankAbgleich, setBankAbgleich] = useState<BankAbgleichResult | null>(null);
   const [pendingUpload, setPendingUpload] = useState<{
     file: UploadedSourceFile;
     analysis: DocumentAnalysisResult;
@@ -98,8 +113,24 @@ export function KiHubView({ onOpenSettings, onNavigate }: KiHubViewProps) {
   const handleFileSelected = async (file: UploadedSourceFile) => {
     setAnalyzingFile(true);
     setPendingUpload(null);
+    setBankAbgleich(null);
     try {
-      const analysis = await analyzeUploadedDocument(file, data, settings.geminiApiKey);
+      // Kontoauszugs-Abgleich-Light automatisch bei Bank-CSV oder Kontoauszug-PDF
+      const isBankDoc =
+        /\.csv$/i.test(file.name) ||
+        /(kontoauszug|umsatz|umsaetze|bank|giro)/i.test(file.name);
+      if (isBankDoc) {
+        const abgleich = await analyzeBankStatement(file, data, settings);
+        setBankAbgleich(abgleich);
+        return;
+      }
+
+      const analysis = await analyzeUploadedDocument(file, data, settings);
+      if (analysis.typ === 'KONTOAUSZUG') {
+        const abgleich = await analyzeBankStatement(file, data, settings);
+        setBankAbgleich(abgleich);
+        return;
+      }
       if (analysis.needsConfirmation) {
         // Human-in-the-Loop: Verbuchung pausiert -> Zuordnungs-Karte öffnen
         setPendingUpload({ file, analysis });
@@ -112,6 +143,26 @@ export function KiHubView({ onOpenSettings, onNavigate }: KiHubViewProps) {
       setAnalyzingFile(false);
     }
   };
+
+  const handleHubDrop = async (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDraggingHub(false);
+    const f = e.dataTransfer.files?.[0];
+    if (!f || analyzingFile) return;
+    const uploaded = await fileToUploadedSource(f, 'DATEI');
+    await handleFileSelected(uploaded);
+  };
+
+  // Fristen innerhalb der nächsten 30 Tage (erscheint nur bei Bedarf!)
+  const dueFristenCount = useMemo(() => {
+    const now = new Date(`${todayIso()}T00:00:00Z`).getTime();
+    const in30Days = now + 30 * 86400000;
+    return (data.fristen || []).filter((f) => {
+      if (f.erledigt) return false;
+      const t = new Date(`${f.faellig_am}T00:00:00Z`).getTime();
+      return !Number.isNaN(t) && t <= in30Days;
+    }).length;
+  }, [data.fristen]);
 
   const activeMieterCount = data.mieter.filter((m) => isMieterAktiv(m)).length;
   const openTasksCount = data.aktivitaeten.filter((a) => a.status === 'OFFEN').length;
@@ -136,7 +187,7 @@ export function KiHubView({ onOpenSettings, onNavigate }: KiHubViewProps) {
     if (!mail) return;
     setMailKiLoadingId(mailId);
     try {
-      const res = await analyzeEmailEntry(mail, data, settings.geminiApiKey);
+      const res = await analyzeEmailEntry(mail, data, settings);
       setMailKiMetaMap((prev) => ({ ...prev, [mailId]: res }));
       setMailTargetMap((prev) => ({ ...prev, [mailId]: res.wohnung_id }));
       updateEmailAnalysis(mailId, {
@@ -152,7 +203,33 @@ export function KiHubView({ onOpenSettings, onNavigate }: KiHubViewProps) {
   };
 
   return (
-    <div className="space-y-5">
+    <div
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!analyzingFile) setIsDraggingHub(true);
+      }}
+      onDragLeave={() => setIsDraggingHub(false)}
+      onDrop={(e) => void handleHubDrop(e)}
+      className={`space-y-5 rounded-3xl transition ${
+        isDraggingHub ? 'ring-2 ring-[#FACC15]/70 ring-offset-4 ring-offset-[#090B10]' : ''
+      }`}
+    >
+      {/* Dezenter Fristen-Pill: erscheint NUR wenn innerhalb 30 Tagen eine Frist ansteht */}
+      {dueFristenCount > 0 && (
+        <div className="flex items-center justify-end">
+          <button
+            type="button"
+            onClick={() => setFristenOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#EAB308]/45 bg-[#EAB308]/10 px-3 py-1 text-[11px] font-semibold text-[#FACC15] transition hover:bg-[#EAB308]/20"
+          >
+            <CalendarClock className="h-3.5 w-3.5" />
+            <span>
+              {dueFristenCount} {dueFristenCount === 1 ? 'Frist fällig' : 'Fristen fällig'}
+            </span>
+          </button>
+        </div>
+      )}
+
       {/* Kompakte KPI-Leiste */}
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
         <button
@@ -220,16 +297,25 @@ export function KiHubView({ onOpenSettings, onNavigate }: KiHubViewProps) {
         </button>
       </div>
 
-      {/* Zentrale KI-Befehlszeile */}
+      {/* Zentrale KI-Befehlszeile mit + Upload-Menü (4 Kacheln) & 🎤 Spracheingabe */}
       <section className="rounded-2xl border border-[#262E42] bg-[#141925] p-4">
         <div className="mb-2.5 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-[#FACC15]" />
-            <h2 className="text-sm font-semibold text-white">KI-Anweisung ausführen</h2>
+            <h2 className="text-sm font-semibold text-white">KI-Anweisung &amp; Beleg-Scan</h2>
           </div>
-          <span className="hidden rounded border border-[#262E42] bg-[#0E121B] px-1.5 py-0.5 text-[10px] text-slate-400 md:inline">
-            ⌘K
-          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setFristenOpen(true)}
+              className="text-[11px] text-slate-500 hover:text-[#FACC15]"
+            >
+              Fristen
+            </button>
+            <span className="hidden rounded border border-[#262E42] bg-[#0E121B] px-1.5 py-0.5 text-[10px] text-slate-400 md:inline">
+              ⌘K · Drag &amp; Drop
+            </span>
+          </div>
         </div>
 
         <form
@@ -237,20 +323,29 @@ export function KiHubView({ onOpenSettings, onNavigate }: KiHubViewProps) {
             e.preventDefault();
             void handleRunCommand();
           }}
-          className="flex gap-2"
+          className="flex items-center gap-2"
         >
+          <UploadPlusMenu
+            onFileSelected={(f) => void handleFileSelected(f)}
+            onOpenSettings={onOpenSettings}
+            disabled={analyzingFile}
+          />
           <input
             ref={inputRef}
             type="text"
             value={command}
             onChange={(e) => setCommand(e.target.value)}
-            placeholder="z. B. Familie Bastürk ändert NK-Vorauszahlung ab 01.01.2027 auf 210 €"
-            className="flex-1 rounded-xl border border-[#262E42] bg-[#0E121B] px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-[#EAB308] focus:outline-none"
+            placeholder="Befehl eingeben, diktieren oder Beleg per + / Drag & Drop…"
+            className="min-w-0 flex-1 rounded-xl border border-[#262E42] bg-[#0E121B] px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-[#EAB308] focus:outline-none"
+          />
+          <SpeechInputButton
+            onTranscript={(txt) => setCommand(txt)}
+            disabled={runningCmd}
           />
           <button
             type="submit"
             disabled={runningCmd || !command.trim()}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#EAB308] px-4 py-2.5 text-xs font-semibold text-[#090B10] transition hover:bg-[#FACC15] active:scale-[0.98] disabled:opacity-40"
+            className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-[#EAB308] px-3.5 text-xs font-semibold text-[#090B10] transition hover:bg-[#FACC15] active:scale-[0.98] disabled:opacity-40"
           >
             {runningCmd ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
             <span className="hidden sm:inline">Ausführen</span>
@@ -284,39 +379,38 @@ export function KiHubView({ onOpenSettings, onNavigate }: KiHubViewProps) {
         )}
       </section>
 
-      {/* Multi-Source Upload + KI-Dokumentenanalyse */}
-      <section className="space-y-3">
-        <MultiSourceUploader
-          label="Beleg, Rechnung, Vertrag oder Zählerfoto analysieren & archivieren"
-          onFileSelected={(f) => void handleFileSelected(f)}
-          onOpenSettings={onOpenSettings}
-          disabled={analyzingFile}
-        />
+      {/* On-Demand Analyse-, Zuordnungs- & Kontoauszugs-Karten */}
+      {(analyzingFile || pendingUpload || bankAbgleich) && (
+        <section className="space-y-3">
+          {analyzingFile && (
+            <div className="flex items-center gap-3 rounded-2xl border border-[#EAB308]/40 bg-[#141925] p-4 text-xs text-slate-200">
+              <Loader2 className="h-4 w-4 animate-spin text-[#FACC15]" />
+              <span>KI analysiert Dokument &amp; prüft Objekt-/Mieterzuordnung…</span>
+            </div>
+          )}
 
-        {analyzingFile && (
-          <div className="flex items-center gap-3 rounded-2xl border border-[#EAB308]/40 bg-[#141925] p-4 text-xs text-slate-200">
-            <Loader2 className="h-4 w-4 animate-spin text-[#FACC15]" />
-            <span>KI analysiert Dokument &amp; prüft Objekt-/Mieterzuordnung…</span>
-          </div>
-        )}
+          {bankAbgleich && (
+            <BankAbgleichCard result={bankAbgleich} onClose={() => setBankAbgleich(null)} />
+          )}
 
-        {pendingUpload && (
-          <ZuordnungsKarte
-            file={pendingUpload.file}
-            initialAnalysis={pendingUpload.analysis}
-            onConfirm={async (finalAnalysis, exchangeZaehlerId) => {
-              await bookAnalyzedDocument({
-                file: pendingUpload.file,
-                analysis: finalAnalysis,
-                createLinkedRecords: true,
-                exchangeZaehlerId,
-              });
-              setPendingUpload(null);
-            }}
-            onCancel={() => setPendingUpload(null)}
-          />
-        )}
-      </section>
+          {pendingUpload && (
+            <ZuordnungsKarte
+              file={pendingUpload.file}
+              initialAnalysis={pendingUpload.analysis}
+              onConfirm={async (finalAnalysis, exchangeZaehlerId) => {
+                await bookAnalyzedDocument({
+                  file: pendingUpload.file,
+                  analysis: finalAnalysis,
+                  createLinkedRecords: true,
+                  exchangeZaehlerId,
+                });
+                setPendingUpload(null);
+              }}
+              onCancel={() => setPendingUpload(null)}
+            />
+          )}
+        </section>
+      )}
 
       {/* E-Mail-Posteingang (Gmail Labels: csw & ahornweg -> ImmoPilot/Archiviert) */}
       <section className="rounded-2xl border border-[#262E42] bg-[#141925] p-4">
@@ -568,11 +662,25 @@ export function KiHubView({ onOpenSettings, onNavigate }: KiHubViewProps) {
                     Undo
                   </button>
                 )}
+
+                {entry.rueckgaengig_gemacht && (
+                  <button
+                    type="button"
+                    onClick={() => deleteProtokollEntry(entry.protokoll_id)}
+                    title="Rückgängig gemachten Eintrag endgültig aus Historie entfernen"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-[11px] font-medium text-slate-400 transition hover:border-red-500/50 hover:text-red-400"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Löschen
+                  </button>
+                )}
               </div>
             ))}
           </div>
         )}
       </section>
+
+      <FristenDrawer open={fristenOpen} onClose={() => setFristenOpen(false)} />
     </div>
   );
 }

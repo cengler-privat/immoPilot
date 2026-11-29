@@ -2,10 +2,13 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Check,
+  CheckCircle2,
   Download,
   Droplets,
+  ExternalLink,
   FileCheck2,
   Loader2,
+  Lock,
   Plus,
   Printer,
   ShieldAlert,
@@ -14,8 +17,8 @@ import {
   TrendingUp,
   X,
 } from 'lucide-react';
-import { MultiSourceUploader } from '../components/MultiSourceUploader';
 import { NkPrintLetter } from '../components/NkPrintLetter';
+import { UploadPlusMenu } from '../components/UploadPlusMenu';
 import { analyzeUploadedDocument } from '../services/geminiService';
 import { useImmo } from '../store/useImmoStore';
 import type { Eigentuemer, NkAbrechnung, NkPosition, UploadedSourceFile } from '../types/immo';
@@ -32,18 +35,34 @@ import {
   getZeitraumInJahr,
   todayIso,
 } from '../utils/format';
+import { generateNkPdf } from '../utils/pdfGenerator';
 
 interface NkSteuerViewProps {
   onOpenSettings: () => void;
 }
 
 export function NkSteuerView({ onOpenSettings }: NkSteuerViewProps) {
-  const { data, settings, upsertNkAbrechnung, addSteuerBeleg, bookAnalyzedDocument, showToast } = useImmo();
-  const [subTab, setSubTab] = useState<'NK' | 'STEUER'>('NK');
+  const {
+    data,
+    settings,
+    upsertNkAbrechnung,
+    finalizeNkAbrechnung,
+    addSteuerBeleg,
+    bookAnalyzedDocument,
+    showToast,
+  } = useImmo();
+  const [subTab, setSubTab] = useState<'NK' | 'STEUER' | 'RENDITE'>('NK');
+  const [finalizing, setFinalizing] = useState(false);
+
+  // Strikt nur MIETE-Objekte für NK, Anlage V & Rendite
+  const mietWohnungen = useMemo(
+    () => data.wohnungen.filter((w) => (w.objekt_typ || 'MIETE') === 'MIETE'),
+    [data.wohnungen]
+  );
 
   // --- NK State ---
   const [nkJahr, setNkJahr] = useState<number>(2025);
-  const [selectedWhgId, setSelectedWhgId] = useState<string>(data.wohnungen[0]?.wohnung_id || '');
+  const [selectedWhgId, setSelectedWhgId] = useState<string>(mietWohnungen[0]?.wohnung_id || '');
   const [selectedMieterId, setSelectedMieterId] = useState<string>('');
   const [draft, setDraft] = useState<NkAbrechnung | null>(null);
   const [showPrint, setShowPrint] = useState(false);
@@ -153,7 +172,7 @@ export function NkSteuerView({ onOpenSettings }: NkSteuerViewProps) {
     if (!draft) return;
     setOcrLoading(true);
     try {
-      const analysis = await analyzeUploadedDocument(file, data, settings.geminiApiKey, 'HV_ABRECHNUNG');
+      const analysis = await analyzeUploadedDocument(file, data, settings, 'HV_ABRECHNUNG');
       const doc = await bookAnalyzedDocument({
         file,
         analysis: {
@@ -245,7 +264,7 @@ export function NkSteuerView({ onOpenSettings }: NkSteuerViewProps) {
   }, [draft]);
 
   const steuerSummary = useMemo(() => {
-    const relevantWhgs = data.wohnungen.filter(
+    const relevantWhgs = mietWohnungen.filter(
       (w) => steuerOwner === 'ALLE' || w.eigentuemer === steuerOwner
     );
     const whgIds = new Set(relevantWhgs.map((w) => w.wohnung_id));
@@ -288,7 +307,96 @@ export function NkSteuerView({ onOpenSettings }: NkSteuerViewProps) {
       nichtAbzugsfaehig: Math.round(nichtAbzugsfaehig * 100) / 100,
       ueberschuss,
     };
-  }, [data.mieter, data.steuer_belege, data.wohnungen, steuerJahr, steuerOwner]);
+  }, [data.mieter, data.steuer_belege, mietWohnungen, steuerJahr, steuerOwner]);
+
+  // --- EÜR & Rendite pro Mietwohnung ---
+  const renditeRows = useMemo(() => {
+    const whgs = mietWohnungen.filter(
+      (w) => steuerOwner === 'ALLE' || w.eigentuemer === steuerOwner
+    );
+    return whgs.map((w) => {
+      const unitMieter = data.mieter.filter((m) => m.wohnung_id === w.wohnung_id);
+      let kaltJahr = 0;
+      let nkJahrSum = 0;
+      unitMieter.forEach((m) => {
+        const r = calcMieteinnahmenFuerJahr(m, steuerJahr);
+        kaltJahr += r.kalt;
+        nkJahrSum += r.nk;
+      });
+      const einnahmen = Math.round((kaltJahr + nkJahrSum) * 100) / 100;
+
+      // Nicht umlagefähige Eigentümerkosten aus NK + Steuerbelege der Wohnung
+      const nkRec = data.nk_abrechnungen.find(
+        (n) => n.wohnung_id === w.wohnung_id && n.jahr === steuerJahr
+      );
+      const nichtUmlage = nkRec
+        ? nkRec.positionen.filter((p) => !p.umlagefaehig).reduce((s, p) => s + p.betrag, 0)
+        : 0;
+      const belegAusgaben = data.steuer_belege
+        .filter((b) => b.steuerjahr === steuerJahr && b.wohnung_id === w.wohnung_id && b.abzugsfaehig)
+        .reduce((s, b) => s + b.betrag, 0);
+      const ausgaben = Math.round((w.grundsteuer_jahr + nichtUmlage + belegAusgaben) * 100) / 100;
+      const cashflow = Math.round((kaltJahr - ausgaben) * 100) / 100;
+
+      const kaufpreis = w.kaufpreis_inkl_nk || 0;
+      const bruttoRendite = kaufpreis > 0 ? Math.round((kaltJahr / kaufpreis) * 1000) / 10 : null;
+      const nettoRendite = kaufpreis > 0 ? Math.round((cashflow / kaufpreis) * 1000) / 10 : null;
+
+      return {
+        wohnung: w,
+        kaltJahr: Math.round(kaltJahr * 100) / 100,
+        einnahmen,
+        ausgaben,
+        cashflow,
+        kaufpreis,
+        bruttoRendite,
+        nettoRendite,
+      };
+    });
+  }, [data.mieter, data.nk_abrechnungen, data.steuer_belege, mietWohnungen, steuerJahr, steuerOwner]);
+
+  const handleExportRenditeCsv = () => {
+    const headers = [
+      'Jahr',
+      'Eigentuemer',
+      'Wohnung',
+      'Kaltmiete_EUR',
+      'Ausgaben_EUR',
+      'Cashflow_EUR',
+      'Kaufpreis_EUR',
+      'Bruttorendite_Pct',
+      'Nettorendite_Pct',
+    ];
+    const rows = renditeRows.map((r) => [
+      steuerJahr,
+      r.wohnung.eigentuemer,
+      `Whg ${r.wohnung.wohnungs_nr} (${r.wohnung.lage})`,
+      r.kaltJahr.toFixed(2).replace('.', ','),
+      r.ausgaben.toFixed(2).replace('.', ','),
+      r.cashflow.toFixed(2).replace('.', ','),
+      r.kaufpreis.toFixed(2).replace('.', ','),
+      r.bruttoRendite !== null ? r.bruttoRendite.toFixed(1).replace('.', ',') : '',
+      r.nettoRendite !== null ? r.nettoRendite.toFixed(1).replace('.', ',') : '',
+    ]);
+    downloadCsv(`ImmoPilot_EUER_Rendite_${steuerJahr}_${steuerOwner}.csv`, headers, rows);
+    showToast('EÜR & Rendite CSV exportiert', 'emerald');
+  };
+
+  const handleFinalizeNkPdf = async () => {
+    if (!draft || !selectedWhg || !selectedMieter) return;
+    setFinalizing(true);
+    try {
+      const pdf = generateNkPdf(draft, selectedWhg, selectedMieter, settings);
+      await finalizeNkAbrechnung(draft, pdf.base64, pdf.dataUrl, pdf.fileName);
+      // Auch direkt zum Download anbieten
+      const a = document.createElement('a');
+      a.href = pdf.dataUrl;
+      a.download = pdf.fileName;
+      a.click();
+    } finally {
+      setFinalizing(false);
+    }
+  };
 
   const handleExportAnlageVCsv = () => {
     const headers = [
@@ -360,7 +468,7 @@ export function NkSteuerView({ onOpenSettings }: NkSteuerViewProps) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="inline-flex rounded-xl border border-[#262E42] bg-[#0E121B] p-1">
+        <div className="inline-flex flex-wrap rounded-xl border border-[#262E42] bg-[#0E121B] p-1">
           <button
             type="button"
             onClick={() => setSubTab('NK')}
@@ -368,7 +476,7 @@ export function NkSteuerView({ onOpenSettings }: NkSteuerViewProps) {
               subTab === 'NK' ? 'bg-[#EAB308] text-[#090B10]' : 'text-slate-400 hover:text-white'
             }`}
           >
-            Nebenkostenabrechnung
+            Nebenkosten
           </button>
           <button
             type="button"
@@ -377,7 +485,16 @@ export function NkSteuerView({ onOpenSettings }: NkSteuerViewProps) {
               subTab === 'STEUER' ? 'bg-[#EAB308] text-[#090B10]' : 'text-slate-400 hover:text-white'
             }`}
           >
-            Steuer (Anlage V)
+            Anlage V
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('RENDITE')}
+            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+              subTab === 'RENDITE' ? 'bg-[#EAB308] text-[#090B10]' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            EÜR &amp; Rendite
           </button>
         </div>
 
@@ -399,6 +516,16 @@ export function NkSteuerView({ onOpenSettings }: NkSteuerViewProps) {
             </button>
           </div>
         )}
+
+        {subTab === 'RENDITE' && (
+          <button
+            type="button"
+            onClick={handleExportRenditeCsv}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#262E42] bg-[#141925] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-[#EAB308]/60 hover:text-[#FACC15]"
+          >
+            <Download className="h-3.5 w-3.5" /> CSV
+          </button>
+        )}
       </div>
 
       {subTab === 'NK' ? (
@@ -411,7 +538,7 @@ export function NkSteuerView({ onOpenSettings }: NkSteuerViewProps) {
                 onChange={(e) => setNkJahr(Number(e.target.value))}
                 className="tabular-nums w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 text-xs text-white"
               >
-                {[2024, 2025, 2026, 2027].map((y) => (
+                {[2022, 2023, 2024, 2025, 2026, 2027].map((y) => (
                   <option key={y} value={y}>
                     {y}
                   </option>
@@ -419,13 +546,13 @@ export function NkSteuerView({ onOpenSettings }: NkSteuerViewProps) {
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-[11px] text-slate-400">Wohnung</label>
+              <label className="mb-1 block text-[11px] text-slate-400">Mietwohnung (nur MIETE)</label>
               <select
                 value={selectedWhgId}
                 onChange={(e) => setSelectedWhgId(e.target.value)}
                 className="w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 text-xs text-white"
               >
-                {data.wohnungen.map((w) => (
+                {mietWohnungen.map((w) => (
                   <option key={w.wohnung_id} value={w.wohnung_id}>
                     Whg {w.wohnungs_nr} · {w.lage}
                   </option>
@@ -449,17 +576,19 @@ export function NkSteuerView({ onOpenSettings }: NkSteuerViewProps) {
             </div>
           </div>
 
-          <MultiSourceUploader
-            compact
-            label={
-              ocrLoading
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#262E42] bg-[#141925] px-4 py-3 text-xs">
+            <span className="text-slate-300">
+              {ocrLoading
                 ? 'KI-OCR extrahiert HV-Positionen & trennt BetrKV…'
-                : 'HV-Wohngeldabrechnung per KI-OCR einlesen (trennt automatisch BetrKV vs. Eigentümer)'
-            }
-            onFileSelected={(f) => void handleHvOcrUpload(f)}
-            onOpenSettings={onOpenSettings}
-            disabled={ocrLoading || !draft}
-          />
+                : 'HV-Abrechnung / historische NK-PDF per KI-OCR einlesen'}
+            </span>
+            <UploadPlusMenu
+              buttonLabel={ocrLoading ? 'Analysiere…' : 'HV / PDF einlesen'}
+              onFileSelected={(f) => void handleHvOcrUpload(f)}
+              onOpenSettings={onOpenSettings}
+              disabled={ocrLoading || !draft}
+            />
+          </div>
           {ocrLoading && (
             <div className="flex items-center gap-2 text-xs text-[#FACC15]">
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -534,26 +663,88 @@ export function NkSteuerView({ onOpenSettings }: NkSteuerViewProps) {
                   >
                     {formatEur(Math.abs(nkCalc.saldo))}
                   </div>
-                  <div className="mt-2 flex items-center gap-2">
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
+                      disabled={draft.status === 'ARCHIVIERT'}
                       onClick={() => upsertNkAbrechnung(draft)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1 text-[11px] font-medium text-white hover:border-[#EAB308]"
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1 text-[11px] font-medium text-white hover:border-[#EAB308] disabled:opacity-40"
                     >
                       <Check className="h-3 w-3 text-[#FACC15]" /> Speichern
                     </button>
                     <button
                       type="button"
                       onClick={() => {
-                        upsertNkAbrechnung(draft);
+                        if (draft.status !== 'ARCHIVIERT') upsertNkAbrechnung(draft);
                         setShowPrint(true);
                       }}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[#EAB308] px-2.5 py-1 text-[11px] font-semibold text-[#090B10] hover:bg-[#FACC15]"
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-[#EAB308]"
                     >
-                      <Printer className="h-3 w-3" /> Briefdruck
+                      <Printer className="h-3 w-3 text-[#EAB308]" /> Drucken
+                    </button>
+                    <button
+                      type="button"
+                      disabled={finalizing}
+                      onClick={() => void handleFinalizeNkPdf()}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#EAB308] px-2.5 py-1 text-[11px] font-semibold text-[#090B10] hover:bg-[#FACC15] disabled:opacity-50"
+                    >
+                      {finalizing ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Lock className="h-3 w-3" />
+                      )}
+                      {draft.status === 'ARCHIVIERT'
+                        ? `v${draft.version || 1} neu einfrieren`
+                        : 'Finalisieren & PDF'}
                     </button>
                   </div>
                 </div>
+              </div>
+
+              {/* 3-Punkt-Vollständigkeits-Ampel + Archiv-Status */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#262E42] bg-[#141925] px-4 py-2.5 text-[11px]">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span
+                    className={`inline-flex items-center gap-1 ${
+                      draft.wasser_betrag > 0 || draft.wasser_m3 > 0
+                        ? 'text-emerald-400'
+                        : 'text-amber-400'
+                    }`}
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" /> Wasser/Verbrauch
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1 ${
+                      nkCalc.umlageList.length > 0 ? 'text-emerald-400' : 'text-red-400'
+                    }`}
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" /> Umlagefähige Belege ({nkCalc.umlageList.length})
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1 ${
+                      draft.vorauszahlungen_gesamt > 0 ? 'text-emerald-400' : 'text-red-400'
+                    }`}
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" /> Vorauszahlungen
+                  </span>
+                </div>
+                {draft.status === 'ARCHIVIERT' && (
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-semibold text-emerald-300">
+                      <Lock className="h-3 w-3" /> ARCHIVIERT (v{draft.version || 1})
+                    </span>
+                    {draft.archiviert_pdf_url && (
+                      <a
+                        href={draft.archiviert_pdf_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[#FACC15] hover:underline"
+                      >
+                        Original-PDF <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -810,7 +1001,7 @@ export function NkSteuerView({ onOpenSettings }: NkSteuerViewProps) {
             </div>
           )}
         </div>
-      ) : (
+      ) : subTab === 'STEUER' ? (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#262E42] bg-[#141925] p-3">
             <div className="flex items-center gap-1.5">
@@ -928,6 +1119,97 @@ export function NkSteuerView({ onOpenSettings }: NkSteuerViewProps) {
                 ))}
               </div>
             )}
+          </div>
+        </div>
+      ) : (
+        /* EÜR & Rendite pro Mietwohnung (nur MIETE) */
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#262E42] bg-[#141925] p-3">
+            <div className="flex items-center gap-1.5">
+              {[2024, 2025, 2026, 2027].map((y) => (
+                <button
+                  key={y}
+                  type="button"
+                  onClick={() => setSteuerJahr(y)}
+                  className={`tabular-nums rounded-lg px-2.5 py-1 text-xs font-medium ${
+                    steuerJahr === y
+                      ? 'bg-[#EAB308] text-[#090B10]'
+                      : 'bg-[#0E121B] text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {y}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-1.5">
+              {(['ALLE', 'ICH', 'MUTTER'] as const).map((o) => (
+                <button
+                  key={o}
+                  type="button"
+                  onClick={() => setSteuerOwner(o)}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-medium ${
+                    steuerOwner === o
+                      ? 'bg-[#EAB308] text-[#090B10]'
+                      : 'bg-[#0E121B] text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {o}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+            {renditeRows.map((r) => (
+              <article
+                key={r.wohnung.wohnung_id}
+                className="rounded-2xl border border-[#262E42] bg-[#141925] p-4 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="font-semibold text-white">
+                      Whg {r.wohnung.wohnungs_nr} · {r.wohnung.lage}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {r.wohnung.eigentuemer} · {r.wohnung.wohnflaeche_qm} m²
+                    </div>
+                  </div>
+                  {r.nettoRendite !== null && (
+                    <span className="tabular-nums rounded-full bg-emerald-500/15 px-2.5 py-1 text-xs font-bold text-emerald-300">
+                      {r.nettoRendite.toFixed(1)} % Netto
+                    </span>
+                  )}
+                </div>
+
+                <div className="tabular-nums mt-3 grid grid-cols-3 gap-2">
+                  <div className="rounded-xl bg-[#0E121B] p-2.5">
+                    <div className="text-[10px] text-slate-400">Kaltmiete/J</div>
+                    <div className="mt-0.5 font-semibold text-emerald-400">
+                      {formatEur(r.kaltJahr)}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#0E121B] p-2.5">
+                    <div className="text-[10px] text-slate-400">Ausgaben/J</div>
+                    <div className="mt-0.5 font-semibold text-red-400">
+                      {formatEur(r.ausgaben)}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#0E121B] p-2.5">
+                    <div className="text-[10px] text-slate-400">Cashflow/J</div>
+                    <div className="mt-0.5 font-semibold text-[#FACC15]">
+                      {formatEur(r.cashflow)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="tabular-nums mt-2.5 flex items-center justify-between text-[11px] text-slate-400">
+                  <span>
+                    Kaufpreis/Wert: {r.kaufpreis > 0 ? formatEur(r.kaufpreis) : 'nicht hinterlegt'}
+                  </span>
+                  {r.bruttoRendite !== null && <span>Brutto: {r.bruttoRendite.toFixed(1)} %</span>}
+                </div>
+              </article>
+            ))}
           </div>
         </div>
       )}

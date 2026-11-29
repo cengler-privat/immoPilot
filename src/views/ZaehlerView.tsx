@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  Camera,
   CheckCircle2,
   Download,
   Droplets,
@@ -15,14 +17,16 @@ import {
   MapPin,
   Plus,
   RefreshCw,
+  SlidersHorizontal,
   Sparkles,
   Sun,
   X,
   Zap,
 } from 'lucide-react';
 import { AkteModal } from '../components/AkteModal';
-import { MultiSourceUploader } from '../components/MultiSourceUploader';
+import { UploadPlusMenu } from '../components/UploadPlusMenu';
 import { analyzeUploadedDocument } from '../services/geminiService';
+import { loadLocalBlob, saveLocalBlob } from '../services/localBlobStore';
 import { useImmo } from '../store/useImmoStore';
 import type {
   EigenheimSteuerKategorie,
@@ -34,6 +38,48 @@ import type {
 } from '../types/immo';
 import { downloadCsv, formatDateDe, formatEur, getWohnungLabel, todayIso } from '../utils/format';
 
+/**
+ * Interpoliert Liter aus mechanischem Skalenwert (cm) über hinterlegte Kalibrier-Stützpunkte.
+ * Falls noch keine Stützpunkte vorliegen: lineare Berechnung über tankvolumen / skala_max_cm.
+ */
+function interpolateOilLiters(skalaCm: number, tank: EigenheimZaehler): number {
+  const cap = tank.kapazitaet_liter || 7000;
+  const maxCm = tank.skala_max_cm || 150;
+  const pts = [
+    { skala_cm: 0, liter: 0 },
+    ...(tank.kalibrierpunkte || []),
+    { skala_cm: maxCm, liter: cap },
+  ].sort((a, b) => a.skala_cm - b.skala_cm);
+
+  const clamped = Math.max(0, Math.min(maxCm, skalaCm));
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    if (clamped >= p1.skala_cm && clamped <= p2.skala_cm) {
+      const span = p2.skala_cm - p1.skala_cm;
+      if (span <= 0) return Math.round(p2.liter);
+      const t = (clamped - p1.skala_cm) / span;
+      return Math.round(p1.liter + t * (p2.liter - p1.liter));
+    }
+  }
+  return Math.round((clamped / maxCm) * cap);
+}
+
+/**
+ * Stille Plausibilitätsprüfung für Stromzählerstände:
+ * Gibt nur bei Auffälligkeit (Rücklauf / Zahlendreher > 15.000 kWh) eine Warnung zurück.
+ */
+function checkMeterPlausibility(oldVal: number | undefined, newVal: number | undefined): string | null {
+  if (oldVal === undefined || newVal === undefined) return null;
+  if (newVal < oldVal) {
+    return `Auffällig: Neuer Stand (${newVal}) liegt unter dem letzten Stand (${oldVal}) – Zahlendreher oder Zählertausch?`;
+  }
+  if (newVal - oldVal > 15000) {
+    return `Auffällig: Sprung von +${(newVal - oldVal).toLocaleString('de-DE')} kWh erscheint ungewöhnlich hoch – bitte prüfen.`;
+  }
+  return null;
+}
+
 interface ZaehlerViewProps {
   onOpenSettings: () => void;
 }
@@ -44,11 +90,13 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
     settings,
     addWohnung,
     addStromzaehler,
+    updateStromzaehler,
     exchangeStromzaehler,
     recordZaehlerAblesung,
     addEigenheimZaehler,
     recordEigenheimAblesung,
     addOelBetankung,
+    addOelKalibrierung,
     addEigenheimSteuerBeleg,
     bookAnalyzedDocument,
     showToast,
@@ -59,6 +107,22 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
   const [showPinMap, setShowPinMap] = useState<Record<string, boolean>>({});
   const [showOldMeters, setShowOldMeters] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [plausibilityWarning, setPlausibilityWarning] = useState<string | null>(null);
+
+  // Öltank Kalibrier-Modal
+  const [kalTarget, setKalTarget] = useState<EigenheimZaehler | null>(null);
+  const [kalDatum, setKalDatum] = useState(todayIso());
+  const [kalSkalaVorher, setKalSkalaVorher] = useState('');
+  const [kalSkalaNachher, setKalSkalaNachher] = useState('');
+  const [kalGetankt, setKalGetankt] = useState('2500');
+  const [kalPreis, setKalPreis] = useState('0.98');
+  const [kalLieferant, setKalLieferant] = useState('');
+  const [kalLieferschein, setKalLieferschein] = useState<UploadedSourceFile | null>(null);
+
+  // Referenzbild-Modal für Stromzähler
+  const [refTarget, setRefTarget] = useState<Stromzaehler | null>(null);
+  const [refWert, setRefWert] = useState('');
+  const [refFile, setRefFile] = useState<UploadedSourceFile | null>(null);
 
   // --- Eigenheim Modals ---
   const [ehReadTarget, setEhReadTarget] = useState<EigenheimZaehler | null>(null);
@@ -192,12 +256,30 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
 
   const handlePhotoScan = async (file: UploadedSourceFile, targetScope: 'VERMIETUNG' | 'EIGENHEIM') => {
     setScanning(true);
+    setPlausibilityWarning(null);
     try {
+      // Optionales Referenzbild (Visual Few-Shot) laden, falls ein aktiver Zähler eines hinterlegt hat
+      const meterWithRef = activeMeters.find((z) => z.referenz_bild_blob_id);
+      let refFewShot: { base64: string; mimeType: string; referenceValue?: string } | undefined;
+      if (meterWithRef?.referenz_bild_blob_id) {
+        const refDataUrl = await loadLocalBlob(meterWithRef.referenz_bild_blob_id);
+        if (refDataUrl) {
+          const comma = refDataUrl.indexOf(',');
+          const mimeMatch = refDataUrl.match(/^data:([^;]+);/);
+          refFewShot = {
+            base64: comma >= 0 ? refDataUrl.slice(comma + 1) : refDataUrl,
+            mimeType: mimeMatch?.[1] || 'image/jpeg',
+            referenceValue: meterWithRef.referenz_wert,
+          };
+        }
+      }
+
       const analysis = await analyzeUploadedDocument(
         file,
         data,
-        settings.geminiApiKey,
-        'STROMZAEHLER'
+        settings,
+        'STROMZAEHLER',
+        refFewShot
       );
       const zd = analysis.zaehler_daten;
 
@@ -254,6 +336,10 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
       });
 
       if (matched) {
+        const warn =
+          checkMeterPlausibility(matched.letzter_stand_ht, zd?.stand_ht) ||
+          checkMeterPlausibility(matched.letzter_stand_gesamt, zd?.stand_gesamt);
+        if (warn) setPlausibilityWarning(warn);
         recordZaehlerAblesung(
           matched.zaehler_id,
           {
@@ -363,16 +449,23 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
   const handleSaveReading = (e: React.FormEvent) => {
     e.preventDefault();
     if (!readingTarget) return;
+    const nextHt =
+      readingTarget.typ === 'DIGITAL_HT_NT' && rHt ? Number(rHt.replace(',', '.')) : undefined;
+    const nextGesamt =
+      readingTarget.typ === 'DREHSTROM_ANALOG' && rGesamt
+        ? Number(rGesamt.replace(',', '.'))
+        : undefined;
+    const warn =
+      checkMeterPlausibility(readingTarget.letzter_stand_ht, nextHt) ||
+      checkMeterPlausibility(readingTarget.letzter_stand_gesamt, nextGesamt);
+    setPlausibilityWarning(warn);
+
     recordZaehlerAblesung(readingTarget.zaehler_id, {
       datum: rDatum,
-      stand_ht:
-        readingTarget.typ === 'DIGITAL_HT_NT' && rHt ? Number(rHt.replace(',', '.')) : undefined,
+      stand_ht: nextHt,
       stand_nt:
         readingTarget.typ === 'DIGITAL_HT_NT' && rNt ? Number(rNt.replace(',', '.')) : undefined,
-      stand_gesamt:
-        readingTarget.typ === 'DREHSTROM_ANALOG' && rGesamt
-          ? Number(rGesamt.replace(',', '.'))
-          : undefined,
+      stand_gesamt: nextGesamt,
       notiz: rNotiz.trim() || undefined,
     });
     setReadingTarget(null);
@@ -553,18 +646,20 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
             </div>
           </div>
 
-          {/* KI-Foto-Scan für Eigenheim-Zähler */}
-          <MultiSourceUploader
-            compact
-            label={
-              scanning
+          {/* KI-Foto-Scan für Eigenheim-Zähler (kompakter + Button) */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#262E42] bg-[#141925] px-4 py-3 text-xs">
+            <span className="text-slate-300">
+              {scanning
                 ? 'KI liest Eigenheim-Zählerfoto aus…'
-                : 'Eigenheim-Zählerfoto scannen (Strom, PV, Wasser oder Öltank)'
-            }
-            onFileSelected={(f) => void handlePhotoScan(f, 'EIGENHEIM')}
-            onOpenSettings={onOpenSettings}
-            disabled={scanning}
-          />
+                : 'Eigenheim-Zählerfoto scannen (Strom, PV, Wasser, Öl)'}
+            </span>
+            <UploadPlusMenu
+              buttonLabel={scanning ? 'Scanne…' : 'Foto scannen'}
+              onFileSelected={(f) => void handlePhotoScan(f, 'EIGENHEIM')}
+              onOpenSettings={onOpenSettings}
+              disabled={scanning}
+            />
+          </div>
 
           {/* Eigenheim Zählerkarten */}
           <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
@@ -596,16 +691,35 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
 
                       <div className="flex shrink-0 items-center gap-1.5">
                         {isOel && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOelTarget(z);
-                              setOelDatum(todayIso());
-                            }}
-                            className="inline-flex items-center gap-1 rounded-xl bg-[#EAB308] px-2.5 py-1.5 text-[11px] font-semibold text-[#090B10] hover:bg-[#FACC15]"
-                          >
-                            <Flame className="h-3.5 w-3.5" /> Tanken
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setKalTarget(z);
+                                setKalDatum(todayIso());
+                                setKalSkalaVorher(
+                                  z.aktueller_skala_cm !== undefined
+                                    ? String(z.aktueller_skala_cm)
+                                    : ''
+                                );
+                                setKalSkalaNachher('');
+                                setKalLieferschein(null);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-xl border border-[#EAB308]/50 bg-[#EAB308]/10 px-2.5 py-1.5 text-[11px] font-medium text-[#FACC15] hover:bg-[#EAB308]/20"
+                            >
+                              <SlidersHorizontal className="h-3.5 w-3.5" /> Kalibrieren
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOelTarget(z);
+                                setOelDatum(todayIso());
+                              }}
+                              className="inline-flex items-center gap-1 rounded-xl bg-[#EAB308] px-2.5 py-1.5 text-[11px] font-semibold text-[#090B10] hover:bg-[#FACC15]"
+                            >
+                              <Flame className="h-3.5 w-3.5" /> Tanken
+                            </button>
+                          </>
                         )}
                         <button
                           type="button"
@@ -643,14 +757,26 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
                       </div>
 
                       {isOel && (
-                        <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-[#141925]">
-                          <div
-                            className={`h-full rounded-full transition-all ${
-                              oelPct <= 20 ? 'bg-red-500' : 'bg-gradient-to-r from-[#EAB308] to-[#FACC15]'
-                            }`}
-                            style={{ width: `${oelPct}%` }}
-                          />
-                        </div>
+                        <>
+                          <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-[#141925]">
+                            <div
+                              className={`h-full rounded-full transition-all ${
+                                oelPct <= 20 ? 'bg-red-500' : 'bg-gradient-to-r from-[#EAB308] to-[#FACC15]'
+                              }`}
+                              style={{ width: `${oelPct}%` }}
+                            />
+                          </div>
+                          <div className="tabular-nums mt-2 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
+                            <span>
+                              Nutzbar: {Math.max(0, z.aktueller_stand - (z.reserve_bodensatz_liter || 0)).toLocaleString('de-DE')} L
+                              {z.reserve_bodensatz_liter ? ` (Reserve ${z.reserve_bodensatz_liter} L)` : ''}
+                            </span>
+                            <span>
+                              Skala: {z.aktueller_skala_cm ?? '–'}/{z.skala_max_cm || 150} cm ·{' '}
+                              {(z.kalibrierpunkte || []).length} Stützpunkte
+                            </span>
+                          </div>
+                        </>
                       )}
 
                       {z.aktueller_nebenwert !== undefined && (
@@ -819,17 +945,35 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
             EXKLUSIV EIGENTÜMER · NIEMALS IN MIETER-NK
           </div>
 
-          <MultiSourceUploader
-            compact
-            label={
-              scanning
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#262E42] bg-[#141925] px-4 py-3 text-xs">
+            <span className="text-slate-300">
+              {scanning
                 ? 'KI erkennt Zählernummer & OBIS 1.8.1 / 1.8.2…'
-                : 'KI-Zählerfoto-Scan (erkennt bekannte Zähler oder startet Tausch / Neuanlage)'
-            }
-            onFileSelected={(f) => void handlePhotoScan(f, 'VERMIETUNG')}
-            onOpenSettings={onOpenSettings}
-            disabled={scanning}
-          />
+                : 'KI-Zählerfoto-Scan (mit Referenzbild-Abgleich & Tausch-Erkennung)'}
+            </span>
+            <UploadPlusMenu
+              buttonLabel={scanning ? 'Scanne…' : 'Zähler scannen'}
+              onFileSelected={(f) => void handlePhotoScan(f, 'VERMIETUNG')}
+              onOpenSettings={onOpenSettings}
+              disabled={scanning}
+            />
+          </div>
+
+          {plausibilityWarning && (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/45 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+                <span>{plausibilityWarning}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPlausibilityWarning(null)}
+                className="text-amber-300 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
           {scanning && (
             <div className="flex items-center gap-2 text-xs text-[#FACC15]">
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -866,6 +1010,22 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
                     </div>
 
                     <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        title="Referenzfoto & Referenzwert für KI-Scan hinterlegen"
+                        onClick={() => {
+                          setRefTarget(z);
+                          setRefWert(z.referenz_wert || '');
+                          setRefFile(null);
+                        }}
+                        className={`inline-flex items-center gap-1 rounded-xl border px-2 py-1.5 text-[11px] ${
+                          z.referenz_bild_blob_id
+                            ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                            : 'border-[#262E42] bg-[#0E121B] text-slate-400 hover:border-[#EAB308]/60 hover:text-[#FACC15]'
+                        }`}
+                      >
+                        <Camera className="h-3 w-3" />
+                      </button>
                       <button
                         type="button"
                         title="Zählertausch durchführen"
@@ -1016,6 +1176,212 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
 
       {/* Eigenheim-Akte Modal */}
       <AkteModal wohnungId={akteTarget} onClose={() => setAkteTarget(null)} />
+
+      {/* Modal: Öltank Kalibrierung (Vorher/Nachher-Skala + Betankung + Lieferschein) */}
+      {kalTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm"
+          onClick={() => setKalTarget(null)}
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const skalaNach = Number(kalSkalaNachher.replace(',', '.')) || 0;
+              const getankt = Number(kalGetankt.replace(',', '.')) || 0;
+              const vorherLiter = kalSkalaVorher.trim()
+                ? interpolateOilLiters(Number(kalSkalaVorher.replace(',', '.')), kalTarget)
+                : kalTarget.aktueller_stand;
+              const nachherLiter = Math.min(
+                kalTarget.kapazitaet_liter || 7000,
+                Math.round(vorherLiter + getankt)
+              );
+              await addOelKalibrierung(kalTarget.id, {
+                datum: kalDatum,
+                skala_cm: skalaNach,
+                liter: nachherLiter,
+                getankt_liter: getankt > 0 ? getankt : undefined,
+                preis_pro_liter: kalPreis ? Number(kalPreis.replace(',', '.')) : undefined,
+                lieferant: kalLieferant.trim() || undefined,
+                lieferscheinFile: kalLieferschein,
+              });
+              setKalTarget(null);
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md space-y-3 rounded-2xl border border-[#262E42] bg-[#141925] p-4 text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-white">⛽ Tankvorgang kalibrieren</h3>
+              <button type="button" onClick={() => setKalTarget(null)} className="text-slate-400">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="col-span-2">
+                <label className="mb-1 block text-[11px] text-slate-400">Datum</label>
+                <input
+                  type="date"
+                  value={kalDatum}
+                  onChange={(e) => setKalDatum(e.target.value)}
+                  className="w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 text-white"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-400">Skala vorher (cm)</label>
+                <input
+                  inputMode="decimal"
+                  value={kalSkalaVorher}
+                  onChange={(e) => setKalSkalaVorher(e.target.value)}
+                  placeholder="z.B. 55"
+                  className="tabular-nums w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 text-white"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-400">Skala nachher (cm) *</label>
+                <input
+                  required
+                  inputMode="decimal"
+                  value={kalSkalaNachher}
+                  onChange={(e) => setKalSkalaNachher(e.target.value)}
+                  placeholder="z.B. 128"
+                  className="tabular-nums w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 text-white"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-400">Getankte Liter *</label>
+                <input
+                  required
+                  inputMode="decimal"
+                  value={kalGetankt}
+                  onChange={(e) => setKalGetankt(e.target.value)}
+                  className="tabular-nums w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 text-white"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-400">Preis (€ / Liter)</label>
+                <input
+                  inputMode="decimal"
+                  value={kalPreis}
+                  onChange={(e) => setKalPreis(e.target.value)}
+                  className="tabular-nums w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 text-white"
+                />
+              </div>
+              <div className="col-span-2">
+                <label className="mb-1 block text-[11px] text-slate-400">Lieferant</label>
+                <input
+                  value={kalLieferant}
+                  onChange={(e) => setKalLieferant(e.target.value)}
+                  placeholder="z.B. Heizöl-Express"
+                  className="w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 text-white"
+                />
+              </div>
+            </div>
+            <div className="flex items-center justify-between rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2">
+              <span className="truncate text-[11px] text-slate-300">
+                {kalLieferschein
+                  ? `Lieferschein: ${kalLieferschein.name}`
+                  : 'Optional: Lieferschein-Foto / PDF'}
+              </span>
+              <UploadPlusMenu
+                buttonLabel="Anhängen"
+                onFileSelected={(f) => setKalLieferschein(f)}
+                onOpenSettings={onOpenSettings}
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setKalTarget(null)}
+                className="rounded-xl border border-[#262E42] px-3 py-2 text-slate-300"
+              >
+                Abbrechen
+              </button>
+              <button
+                type="submit"
+                className="rounded-xl bg-[#EAB308] px-4 py-2 font-semibold text-[#090B10]"
+              >
+                Stützpunkt speichern
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal: Zähler-Referenzbild (Visual Few-Shot) */}
+      {refTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm"
+          onClick={() => setRefTarget(null)}
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              let blobId = refTarget.referenz_bild_blob_id;
+              if (refFile) {
+                blobId = `ref_${refTarget.zaehler_id}`;
+                await saveLocalBlob(blobId, refFile.dataUrl);
+              }
+              updateStromzaehler(refTarget.zaehler_id, {
+                referenz_bild_blob_id: blobId,
+                referenz_wert: refWert.trim() || undefined,
+              });
+              setRefTarget(null);
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm space-y-3 rounded-2xl border border-[#262E42] bg-[#141925] p-4 text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-white">
+                Referenzfoto · {refTarget.zaehlernummer}
+              </h3>
+              <button type="button" onClick={() => setRefTarget(null)} className="text-slate-400">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-400">
+              Wird bei künftigen Scans als visuelle Vorlage an Gemini gesendet (Visual Few-Shot).
+            </p>
+            <div>
+              <label className="mb-1 block text-[11px] text-slate-400">
+                Bekannter Referenzwert (z.B. HT 14822.4 / NT 6214.8)
+              </label>
+              <input
+                value={refWert}
+                onChange={(e) => setRefWert(e.target.value)}
+                className="w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 text-white"
+              />
+            </div>
+            <div className="flex items-center justify-between rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2">
+              <span className="truncate text-[11px] text-slate-300">
+                {refFile
+                  ? refFile.name
+                  : refTarget.referenz_bild_blob_id
+                  ? 'Referenzfoto gespeichert'
+                  : 'Referenzfoto wählen'}
+              </span>
+              <UploadPlusMenu
+                buttonLabel="Foto"
+                onFileSelected={(f) => setRefFile(f)}
+                onOpenSettings={onOpenSettings}
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setRefTarget(null)}
+                className="rounded-xl border border-[#262E42] px-3 py-2 text-slate-300"
+              >
+                Abbrechen
+              </button>
+              <button
+                type="submit"
+                className="rounded-xl bg-[#EAB308] px-4 py-2 font-semibold text-[#090B10]"
+              >
+                Speichern
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Modal: Eigenheim Stand ablesen */}
       {ehReadTarget && (

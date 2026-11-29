@@ -11,9 +11,11 @@ import type {
   EigenheimSteuerBeleg,
   EigenheimZaehler,
   EmailEingang,
+  Frist,
   ImmoDataState,
   KiIntentResult,
   KiProtokoll,
+  KiRegel,
   Kontakt,
   Mieter,
   NkAbrechnung,
@@ -45,17 +47,24 @@ function extractSnapshot(state: ImmoDataState): DataSnapshot {
     eigenheim_zaehler: state.eigenheim_zaehler,
     eigenheim_steuer: state.eigenheim_steuer,
     email_posteingang: state.email_posteingang,
+    ki_regeln: state.ki_regeln,
+    fristen: state.fristen,
   };
 }
 
 function defaultSettings(): AppSettings {
   const env = import.meta.env;
   return {
+    workerUrl: env.VITE_WORKER_URL || '',
+    workerAccessToken: '',
+    useWorkerProxyForSheets: false,
     geminiApiKey: env.VITE_GEMINI_API_KEY || '',
     googleAppsScriptUrl: env.VITE_GOOGLE_APPS_SCRIPT_URL || '',
     googleSyncSecret: '',
     googleClientId: env.VITE_GOOGLE_CLIENT_ID || '',
     googlePickerApiKey: env.VITE_GOOGLE_PICKER_API_KEY || '',
+    spreadsheetUrl: '',
+    driveFolderUrl: '',
     vermieterName: 'Christoph Engler',
     vermieterAdresse: 'Bahnhofstraße 18, 71034 Böblingen',
     vermieterIban: 'DE00 0000 0000 0000 0000 00',
@@ -69,11 +78,16 @@ function loadInitialSettings(): AppSettings {
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
     return {
+      workerUrl: parsed.workerUrl || defaults.workerUrl,
+      workerAccessToken: parsed.workerAccessToken || defaults.workerAccessToken,
+      useWorkerProxyForSheets: Boolean(parsed.useWorkerProxyForSheets),
       geminiApiKey: parsed.geminiApiKey || defaults.geminiApiKey,
       googleAppsScriptUrl: parsed.googleAppsScriptUrl || defaults.googleAppsScriptUrl,
       googleSyncSecret: parsed.googleSyncSecret || defaults.googleSyncSecret,
       googleClientId: parsed.googleClientId || defaults.googleClientId,
       googlePickerApiKey: parsed.googlePickerApiKey || defaults.googlePickerApiKey,
+      spreadsheetUrl: parsed.spreadsheetUrl || defaults.spreadsheetUrl,
+      driveFolderUrl: parsed.driveFolderUrl || defaults.driveFolderUrl,
       vermieterName: parsed.vermieterName || defaults.vermieterName,
       vermieterAdresse: parsed.vermieterAdresse || defaults.vermieterAdresse,
       vermieterIban: parsed.vermieterIban || defaults.vermieterIban,
@@ -103,6 +117,8 @@ function loadInitialData(): ImmoDataState {
           : SEED_DATA_STATE.eigenheim_zaehler,
       eigenheim_steuer: parsed.eigenheim_steuer ?? SEED_DATA_STATE.eigenheim_steuer,
       email_posteingang: parsed.email_posteingang ?? [],
+      ki_regeln: parsed.ki_regeln ?? SEED_DATA_STATE.ki_regeln,
+      fristen: parsed.fristen ?? SEED_DATA_STATE.fristen,
       ki_protokoll: parsed.ki_protokoll ?? [],
     };
   } catch {
@@ -139,6 +155,7 @@ interface ImmoContextValue {
   pullFromSheets: () => Promise<void>;
   // Audited CRUD actions
   addWohnung: (w: Omit<Wohnung, 'wohnung_id'>, quelle?: ProtokollQuelle) => Wohnung;
+  updateWohnung: (wohnungId: string, patch: Partial<Wohnung>) => void;
   addMieter: (
     m: Omit<Mieter, 'mieter_id'>,
     contractFile?: UploadedSourceFile | null,
@@ -155,8 +172,10 @@ interface ImmoContextValue {
   toggleAktivitaetStatus: (aktivitaetId: string) => void;
   bookAnalyzedDocument: (input: BookDocumentInput) => Promise<Dokument>;
   upsertNkAbrechnung: (nk: NkAbrechnung, quelle?: ProtokollQuelle) => void;
+  finalizeNkAbrechnung: (nk: NkAbrechnung, pdfBase64: string, pdfDataUrl: string, fileName: string) => Promise<void>;
   addSteuerBeleg: (b: Omit<SteuerBeleg, 'beleg_id'>, quelle?: ProtokollQuelle) => SteuerBeleg;
   addStromzaehler: (z: Omit<Stromzaehler, 'zaehler_id' | 'historie'>, quelle?: ProtokollQuelle) => Stromzaehler;
+  updateStromzaehler: (zaehlerId: string, patch: Partial<Stromzaehler>) => void;
   exchangeStromzaehler: (
     oldZaehlerId: string,
     newMeter: Omit<Stromzaehler, 'zaehler_id' | 'historie'>,
@@ -185,7 +204,26 @@ interface ImmoContextValue {
     reading: { datum: string; wert: number; wert_neben?: number; notiz?: string; dokument_id?: string }
   ) => void;
   addOelBetankung: (zaehlerId: string, betankung: Omit<OelBetankung, 'id'>) => void;
+  addOelKalibrierung: (
+    zaehlerId: string,
+    input: {
+      datum: string;
+      skala_cm: number;
+      liter: number;
+      getankt_liter?: number;
+      preis_pro_liter?: number;
+      lieferant?: string;
+      lieferscheinFile?: UploadedSourceFile | null;
+      notiz?: string;
+    }
+  ) => Promise<void>;
   addEigenheimSteuerBeleg: (b: Omit<EigenheimSteuerBeleg, 'beleg_id'>, quelle?: ProtokollQuelle) => EigenheimSteuerBeleg;
+  addKiRegel: (regelText: string) => void;
+  toggleKiRegel: (regelId: string) => void;
+  deleteKiRegel: (regelId: string) => void;
+  addFrist: (f: Omit<Frist, 'frist_id'>) => void;
+  toggleFristErledigt: (fristId: string) => void;
+  deleteFrist: (fristId: string) => void;
   fetchGmailInbox: () => Promise<number>;
   updateEmailAnalysis: (mailId: string, patch: { wohnung_id?: string; ki_zusammenfassung?: string }) => void;
   adoptEmailEntry: (
@@ -197,6 +235,7 @@ interface ImmoContextValue {
   dismissEmailEntry: (mailId: string) => void;
   executeKiCommand: (commandText: string) => Promise<{ ok: boolean; message: string }>;
   undoProtokollEntry: (protokollId: string) => void;
+  deleteProtokollEntry: (protokollId: string) => void;
   loadDemoData: () => void;
   resetToEmpty: () => void;
 }
@@ -245,30 +284,66 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const pushToCloud = useCallback(async (snapshot: ImmoDataState) => {
-    const scriptUrl = settingsRef.current.googleAppsScriptUrl.trim();
-    if (!scriptUrl) {
-      setSyncState('LOCAL_ONLY');
-      return;
+  const getProxyConfig = useCallback(
+    () => ({
+      workerUrl: settingsRef.current.workerUrl,
+      workerAccessToken: settingsRef.current.workerAccessToken,
+      useWorkerProxyForSheets: settingsRef.current.useWorkerProxyForSheets,
+    }),
+    []
+  );
+
+  const saveMetaUrlsIfChanged = useCallback((meta: { spreadsheetUrl?: string; driveFolderUrl?: string }) => {
+    const patch: Partial<AppSettings> = {};
+    if (meta.spreadsheetUrl && meta.spreadsheetUrl !== settingsRef.current.spreadsheetUrl) {
+      patch.spreadsheetUrl = meta.spreadsheetUrl;
     }
-    if (!navigator.onLine) {
-      localStorage.setItem(STORAGE_PENDING_SYNC_KEY, '1');
-      setSyncState('OFFLINE_QUEUED');
-      return;
+    if (meta.driveFolderUrl && meta.driveFolderUrl !== settingsRef.current.driveFolderUrl) {
+      patch.driveFolderUrl = meta.driveFolderUrl;
     }
-    setSyncState('SYNCING');
-    setSyncError(null);
-    try {
-      await syncAllToSheets(scriptUrl, snapshot, settingsRef.current.googleSyncSecret);
-      localStorage.removeItem(STORAGE_PENDING_SYNC_KEY);
-      setSyncState('SYNCED');
-      setLastSyncedAt(new Date().toISOString());
-    } catch (err) {
-      localStorage.setItem(STORAGE_PENDING_SYNC_KEY, '1');
-      setSyncState('ERROR');
-      setSyncError(err instanceof Error ? err.message : 'Sync-Fehler');
+    if (Object.keys(patch).length > 0) {
+      setSettings((prev) => {
+        const next = { ...prev, ...patch };
+        localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(next));
+        settingsRef.current = next;
+        return next;
+      });
     }
   }, []);
+
+  const pushToCloud = useCallback(
+    async (snapshot: ImmoDataState) => {
+      const scriptUrl = settingsRef.current.googleAppsScriptUrl.trim();
+      if (!scriptUrl) {
+        setSyncState('LOCAL_ONLY');
+        return;
+      }
+      if (!navigator.onLine) {
+        localStorage.setItem(STORAGE_PENDING_SYNC_KEY, '1');
+        setSyncState('OFFLINE_QUEUED');
+        return;
+      }
+      setSyncState('SYNCING');
+      setSyncError(null);
+      try {
+        const meta = await syncAllToSheets(
+          scriptUrl,
+          snapshot,
+          settingsRef.current.googleSyncSecret,
+          getProxyConfig()
+        );
+        saveMetaUrlsIfChanged(meta);
+        localStorage.removeItem(STORAGE_PENDING_SYNC_KEY);
+        setSyncState('SYNCED');
+        setLastSyncedAt(new Date().toISOString());
+      } catch (err) {
+        localStorage.setItem(STORAGE_PENDING_SYNC_KEY, '1');
+        setSyncState('ERROR');
+        setSyncError(err instanceof Error ? err.message : 'Sync-Fehler');
+      }
+    },
+    [getProxyConfig, saveMetaUrlsIfChanged]
+  );
 
   const pullFromSheets = useCallback(async () => {
     const scriptUrl = settingsRef.current.googleAppsScriptUrl.trim();
@@ -283,7 +358,12 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
     setSyncState('SYNCING');
     setSyncError(null);
     try {
-      const remote = await fetchAllFromSheets(scriptUrl, settingsRef.current.googleSyncSecret);
+      const { data: remote, meta } = await fetchAllFromSheets(
+        scriptUrl,
+        settingsRef.current.googleSyncSecret,
+        getProxyConfig()
+      );
+      saveMetaUrlsIfChanged(meta);
       if (remote) {
         setData(remote);
         persistLocal(remote);
@@ -294,7 +374,7 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
       setSyncState('ERROR');
       setSyncError(err instanceof Error ? err.message : 'Abruf fehlgeschlagen');
     }
-  }, [persistLocal]);
+  }, [getProxyConfig, persistLocal, saveMetaUrlsIfChanged]);
 
   // Initialer Pull beim Start, falls Apps Script konfiguriert ist
   useEffect(() => {
@@ -411,6 +491,28 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
       );
       showToast(`Wohnung ${created.wohnungs_nr} angelegt`, 'emerald');
       return created;
+    },
+    [commitMutation, showToast]
+  );
+
+  const updateWohnung = useCallback(
+    (wohnungId: string, patch: Partial<Wohnung>) => {
+      const existing = dataRef.current.wohnungen.find((w) => w.wohnung_id === wohnungId);
+      if (!existing) return;
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'WOHNUNG_AKTUALISIERT',
+          zusammenfassung: `Objekt ${existing.wohnungs_nr} (${existing.lage}) aktualisiert`,
+        },
+        (prev) => ({
+          ...prev,
+          wohnungen: prev.wohnungen.map((w) =>
+            w.wohnung_id === wohnungId ? { ...w, ...patch } : w
+          ),
+        })
+      );
+      showToast(`Objekt ${existing.wohnungs_nr} gespeichert`, 'emerald');
     },
     [commitMutation, showToast]
   );
@@ -930,6 +1032,76 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
     [commitMutation, showToast]
   );
 
+  const finalizeNkAbrechnung = useCallback(
+    async (nk: NkAbrechnung, pdfBase64: string, pdfDataUrl: string, fileName: string) => {
+      const docId = generateId('DOK');
+      const blobId = `blob_${docId}`;
+      await saveLocalBlob(blobId, pdfDataUrl);
+
+      let driveUrl: string | undefined;
+      if (settingsRef.current.googleAppsScriptUrl.trim() && navigator.onLine) {
+        try {
+          const uploaded = await uploadFileToDrive({
+            scriptUrl: settingsRef.current.googleAppsScriptUrl,
+            secret: settingsRef.current.googleSyncSecret,
+            proxy: getProxyConfig(),
+            base64Data: pdfBase64,
+            mimeType: 'application/pdf',
+            originalName: fileName,
+            wohnungId: nk.wohnung_id,
+            docType: 'NK_ABRECHNUNG_FINAL',
+            belegdatum: todayIso(),
+          });
+          if (uploaded) driveUrl = uploaded.driveUrl;
+        } catch {
+          // Offline-Fallback: PDF bleibt im IndexedDB-Cache
+        }
+      }
+
+      const nextVersion = (nk.version || 0) + 1;
+      const archivedNk: NkAbrechnung = {
+        ...nk,
+        status: 'ARCHIVIERT',
+        version: nextVersion,
+        archiviert_pdf_url: driveUrl || nk.archiviert_pdf_url,
+        dokument_id: docId,
+      };
+
+      const archivedDoc: Dokument = {
+        dokument_id: docId,
+        zeitstempel: new Date().toISOString(),
+        dateiname: fileName,
+        typ: 'NK_ABRECHNUNG_FINAL',
+        wohnung_id: nk.wohnung_id,
+        mieter_id: nk.mieter_id,
+        belegdatum: todayIso(),
+        drive_url: driveUrl,
+        local_blob_id: blobId,
+        mime_type: 'application/pdf',
+        zusammenfassung: `Revisionssichere NK-Abrechnung ${nk.jahr} (v${nextVersion})`,
+        quelle: 'DATEI',
+      };
+
+      const exists = dataRef.current.nk_abrechnungen.some((x) => x.nk_id === nk.nk_id);
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'NK_ARCHIVIERT',
+          zusammenfassung: `NK ${nk.jahr} (${nk.wohnung_id}) als v${nextVersion} finalisiert & als PDF archiviert`,
+        },
+        (prev) => ({
+          ...prev,
+          nk_abrechnungen: exists
+            ? prev.nk_abrechnungen.map((x) => (x.nk_id === nk.nk_id ? archivedNk : x))
+            : [archivedNk, ...prev.nk_abrechnungen],
+          dokumente: [archivedDoc, ...prev.dokumente],
+        })
+      );
+      showToast(`NK ${nk.jahr} (v${nextVersion}) als PDF archiviert`, 'emerald');
+    },
+    [commitMutation, getProxyConfig, showToast]
+  );
+
   const addSteuerBeleg = useCallback(
     (b: Omit<SteuerBeleg, 'beleg_id'>, quelle: ProtokollQuelle = 'MANUELL'): SteuerBeleg => {
       const created: SteuerBeleg = { ...b, beleg_id: generateId('ST') };
@@ -981,6 +1153,28 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
       );
       showToast(`Zähler ${created.zaehlernummer} angelegt`, 'emerald');
       return created;
+    },
+    [commitMutation, showToast]
+  );
+
+  const updateStromzaehler = useCallback(
+    (zaehlerId: string, patch: Partial<Stromzaehler>) => {
+      const target = dataRef.current.stromzaehler.find((z) => z.zaehler_id === zaehlerId);
+      if (!target) return;
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'ZAEHLER_AKTUALISIERT',
+          zusammenfassung: `Zähler ${target.zaehlernummer} aktualisiert (z. B. Referenzbild/Wert)`,
+        },
+        (prev) => ({
+          ...prev,
+          stromzaehler: prev.stromzaehler.map((z) =>
+            z.zaehler_id === zaehlerId ? { ...z, ...patch } : z
+          ),
+        })
+      );
+      showToast(`Zähler ${target.zaehlernummer} aktualisiert`, 'emerald');
     },
     [commitMutation, showToast]
   );
@@ -1165,6 +1359,251 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
     [commitMutation, showToast]
   );
 
+  const addOelKalibrierung = useCallback(
+    async (
+      zaehlerId: string,
+      input: {
+        datum: string;
+        skala_cm: number;
+        liter: number;
+        getankt_liter?: number;
+        preis_pro_liter?: number;
+        lieferant?: string;
+        lieferscheinFile?: UploadedSourceFile | null;
+        notiz?: string;
+      }
+    ) => {
+      const target = dataRef.current.eigenheim_zaehler.find((z) => z.id === zaehlerId);
+      if (!target) return;
+
+      let createdDoc: Dokument | null = null;
+      if (input.lieferscheinFile) {
+        const docId = generateId('DOK');
+        const blobId = `blob_${docId}`;
+        await saveLocalBlob(blobId, input.lieferscheinFile.dataUrl);
+        let driveUrl = input.lieferscheinFile.driveUrl;
+        if (settingsRef.current.googleAppsScriptUrl.trim() && navigator.onLine) {
+          try {
+            const up = await uploadFileToDrive({
+              scriptUrl: settingsRef.current.googleAppsScriptUrl,
+              secret: settingsRef.current.googleSyncSecret,
+              proxy: getProxyConfig(),
+              base64Data: input.lieferscheinFile.base64,
+              mimeType: input.lieferscheinFile.mimeType,
+              originalName: input.lieferscheinFile.name,
+              wohnungId: 'EIGENHEIM',
+              docType: 'STEUERBELEG',
+              belegdatum: input.datum,
+            });
+            if (up) driveUrl = up.driveUrl;
+          } catch {
+            // offline fallback
+          }
+        }
+        createdDoc = {
+          dokument_id: docId,
+          zeitstempel: new Date().toISOString(),
+          dateiname: input.lieferscheinFile.name,
+          typ: 'STEUERBELEG',
+          wohnung_id: 'EIGENHEIM',
+          belegdatum: input.datum,
+          betrag:
+            input.getankt_liter && input.preis_pro_liter
+              ? Math.round(input.getankt_liter * input.preis_pro_liter * 100) / 100
+              : undefined,
+          drive_url: driveUrl,
+          local_blob_id: blobId,
+          mime_type: input.lieferscheinFile.mimeType,
+          zusammenfassung: `Öl-Lieferschein & Tank-Kalibrierung (${input.skala_cm} cm → ${input.liter} L)`,
+          quelle: input.lieferscheinFile.quelle,
+        };
+      }
+
+      const kalPoint = {
+        id: generateId('KAL'),
+        datum: input.datum,
+        skala_cm: input.skala_cm,
+        liter: input.liter,
+        notiz: input.notiz || (input.getankt_liter ? `Nach Betankung (+${input.getankt_liter} L)` : 'Kalibrierpunkt'),
+      };
+
+      const betankungEntry: OelBetankung | null =
+        input.getankt_liter && input.getankt_liter > 0
+          ? {
+              id: generateId('OEL'),
+              datum: input.datum,
+              liter: input.getankt_liter,
+              preis_pro_liter: input.preis_pro_liter || 0,
+              gesamt_betrag:
+                Math.round(input.getankt_liter * (input.preis_pro_liter || 0) * 100) / 100,
+              lieferant: input.lieferant || 'Heizöl-Lieferant',
+              fuellstand_nachher_liter: input.liter,
+              dokument_id: createdDoc?.dokument_id,
+            }
+          : null;
+
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'OELTANK_KALIBRIERT',
+          zusammenfassung: `Öltank kalibriert: ${input.skala_cm} cm → ${input.liter} L${
+            betankungEntry ? ` (+${betankungEntry.liter} L getankt)` : ''
+          }`,
+        },
+        (prev) => ({
+          ...prev,
+          eigenheim_zaehler: prev.eigenheim_zaehler.map((z) =>
+            z.id === zaehlerId
+              ? {
+                  ...z,
+                  aktueller_stand: input.liter,
+                  aktueller_skala_cm: input.skala_cm,
+                  ablesedatum: input.datum,
+                  kalibrierpunkte: [...(z.kalibrierpunkte ?? []), kalPoint].sort(
+                    (a, b) => a.skala_cm - b.skala_cm
+                  ),
+                  betankungen: betankungEntry
+                    ? [betankungEntry, ...(z.betankungen ?? [])]
+                    : z.betankungen,
+                  historie: [
+                    ...z.historie,
+                    {
+                      datum: input.datum,
+                      wert: input.liter,
+                      notiz: `Kalibrierung ${input.skala_cm} cm → ${input.liter} L`,
+                      dokument_id: createdDoc?.dokument_id,
+                    },
+                  ],
+                }
+              : z
+          ),
+          dokumente: createdDoc ? [createdDoc, ...prev.dokumente] : prev.dokumente,
+        })
+      );
+      showToast(`Öltank-Kennlinie kalibriert (${input.skala_cm} cm → ${input.liter} L)`, 'emerald');
+    },
+    [commitMutation, getProxyConfig, showToast]
+  );
+
+  const addKiRegel = useCallback(
+    (regelText: string) => {
+      const clean = regelText.trim();
+      if (!clean) return;
+      const created: KiRegel = {
+        regel_id: generateId('RGL'),
+        regel_text: clean,
+        aktiv: true,
+        erstellt_am: todayIso(),
+      };
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'KI_REGEL_ANGELEGT',
+          zusammenfassung: `Neue KI-Regel gemerkt: „${clean.slice(0, 70)}“`,
+        },
+        (prev) => ({
+          ...prev,
+          ki_regeln: [created, ...(prev.ki_regeln || [])],
+        })
+      );
+      showToast('KI-Regel für künftige Belege gespeichert', 'emerald');
+    },
+    [commitMutation, showToast]
+  );
+
+  const toggleKiRegel = useCallback(
+    (regelId: string) => {
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'KI_REGEL_TOGGLE',
+          zusammenfassung: 'KI-Regel aktiviert/deaktiviert',
+        },
+        (prev) => ({
+          ...prev,
+          ki_regeln: (prev.ki_regeln || []).map((r) =>
+            r.regel_id === regelId ? { ...r, aktiv: !r.aktiv } : r
+          ),
+        })
+      );
+    },
+    [commitMutation]
+  );
+
+  const deleteKiRegel = useCallback(
+    (regelId: string) => {
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'KI_REGEL_GELOESCHT',
+          zusammenfassung: 'KI-Regel entfernt',
+        },
+        (prev) => ({
+          ...prev,
+          ki_regeln: (prev.ki_regeln || []).filter((r) => r.regel_id !== regelId),
+        })
+      );
+    },
+    [commitMutation]
+  );
+
+  const addFrist = useCallback(
+    (f: Omit<Frist, 'frist_id'>) => {
+      const created: Frist = { ...f, frist_id: generateId('FRS') };
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'FRIST_ANGELEGT',
+          zusammenfassung: `Frist „${created.titel}“ (${created.faellig_am}) angelegt`,
+        },
+        (prev) => ({
+          ...prev,
+          fristen: [...(prev.fristen || []), created].sort((a, b) =>
+            a.faellig_am.localeCompare(b.faellig_am)
+          ),
+        })
+      );
+      showToast('Frist gespeichert', 'emerald');
+    },
+    [commitMutation, showToast]
+  );
+
+  const toggleFristErledigt = useCallback(
+    (fristId: string) => {
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'FRIST_STATUS',
+          zusammenfassung: 'Frist-Status aktualisiert',
+        },
+        (prev) => ({
+          ...prev,
+          fristen: (prev.fristen || []).map((f) =>
+            f.frist_id === fristId ? { ...f, erledigt: !f.erledigt } : f
+          ),
+        })
+      );
+    },
+    [commitMutation]
+  );
+
+  const deleteFrist = useCallback(
+    (fristId: string) => {
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'FRIST_GELOESCHT',
+          zusammenfassung: 'Frist gelöscht',
+        },
+        (prev) => ({
+          ...prev,
+          fristen: (prev.fristen || []).filter((f) => f.frist_id !== fristId),
+        })
+      );
+    },
+    [commitMutation]
+  );
+
   const addEigenheimSteuerBeleg = useCallback(
     (b: Omit<EigenheimSteuerBeleg, 'beleg_id'>, quelle: ProtokollQuelle = 'MANUELL'): EigenheimSteuerBeleg => {
       const created: EigenheimSteuerBeleg = { ...b, beleg_id: generateId('EHST') };
@@ -1341,7 +1780,7 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
         const autoParsed = await parseNaturalCommand(
           `${mail.betreff}: ${mail.text_auszug}`,
           dataRef.current,
-          settingsRef.current.geminiApiKey
+          settingsRef.current
         );
         if (autoParsed.understood && autoParsed.action !== 'UNKNOWN' && autoParsed.action !== 'ADD_AKTIVITAET') {
           resolvedIntent = autoParsed;
@@ -1519,7 +1958,7 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
 
   const executeKiCommand = useCallback(
     async (commandText: string): Promise<{ ok: boolean; message: string }> => {
-      const intent = await parseNaturalCommand(commandText, dataRef.current, settingsRef.current.geminiApiKey);
+      const intent = await parseNaturalCommand(commandText, dataRef.current, settingsRef.current);
       if (!intent.understood || intent.action === 'UNKNOWN') {
         return { ok: false, message: intent.summary };
       }
@@ -1693,6 +2132,24 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
     [persistLocal, pushToCloud, showToast]
   );
 
+  const deleteProtokollEntry = useCallback(
+    (protokollId: string) => {
+      const prev = dataRef.current;
+      const target = prev.ki_protokoll.find((e) => e.protokoll_id === protokollId);
+      if (!target || !target.rueckgaengig_gemacht) return;
+      const next: ImmoDataState = {
+        ...prev,
+        ki_protokoll: prev.ki_protokoll.filter((e) => e.protokoll_id !== protokollId),
+      };
+      dataRef.current = next;
+      setData(next);
+      persistLocal(next);
+      void pushToCloud(next);
+      showToast('Rückgängig gemachten Eintrag gelöscht', 'gold');
+    },
+    [persistLocal, pushToCloud, showToast]
+  );
+
   const loadDemoData = useCallback(() => {
     dataRef.current = SEED_DATA_STATE;
     setData(SEED_DATA_STATE);
@@ -1724,6 +2181,7 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
         syncNow,
         pullFromSheets,
         addWohnung,
+        updateWohnung,
         addMieter,
         updateMieterNkVorauszahlung,
         addKontakt,
@@ -1731,20 +2189,30 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
         toggleAktivitaetStatus,
         bookAnalyzedDocument,
         upsertNkAbrechnung,
+        finalizeNkAbrechnung,
         addSteuerBeleg,
         addStromzaehler,
+        updateStromzaehler,
         exchangeStromzaehler,
         recordZaehlerAblesung,
         addEigenheimZaehler,
         recordEigenheimAblesung,
         addOelBetankung,
+        addOelKalibrierung,
         addEigenheimSteuerBeleg,
+        addKiRegel,
+        toggleKiRegel,
+        deleteKiRegel,
+        addFrist,
+        toggleFristErledigt,
+        deleteFrist,
         fetchGmailInbox,
         updateEmailAnalysis,
         adoptEmailEntry,
         dismissEmailEntry,
         executeKiCommand,
         undoProtokollEntry,
+        deleteProtokollEntry,
         loadDemoData,
         resetToEmpty,
       }}

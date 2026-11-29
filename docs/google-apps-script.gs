@@ -27,6 +27,7 @@ const GMAIL_LABEL_ARCHIVED = 'ImmoPilot/Archiviert';
 const SCHEMA = {
   Wohnungen: [
     'wohnung_id',
+    'objekt_typ',
     'eigentuemer',
     'strasse_hausnr',
     'plz_ort',
@@ -37,6 +38,10 @@ const SCHEMA = {
     'me_anteil',
     'grundsteuer_jahr',
     'breitbandkabel_jahr',
+    'kaufpreis_inkl_nk',
+    'eigenkapital',
+    'titelbild_url',
+    'icon_badge',
   ],
   Mieter: [
     'mieter_id',
@@ -103,6 +108,8 @@ const SCHEMA = {
     'letzter_stand_gesamt',
     'ablesedatum',
     'dokument_id',
+    'referenz_bild_url',
+    'referenz_wert',
     'historie_json',
   ],
   NK_Abrechnungen: [
@@ -117,6 +124,8 @@ const SCHEMA = {
     'vorauszahlungen_gesamt',
     'vorjahr_umlagefaehig_gesamt',
     'status',
+    'version',
+    'archiviert_pdf_url',
     'dokument_id',
     'erstellt_am',
     'positionen_json',
@@ -144,10 +153,13 @@ const SCHEMA = {
     'aktueller_nebenwert',
     'nebenwert_label',
     'kapazitaet_liter',
+    'skala_max_cm',
+    'reserve_bodensatz_liter',
     'pv_kwp',
     'ablesedatum',
     'historie_json',
     'betankungen_json',
+    'kalibrierpunkte_json',
   ],
   Eigenheim_Steuer: [
     'beleg_id',
@@ -176,6 +188,21 @@ const SCHEMA = {
     'wohnung_id',
     'ki_zusammenfassung',
   ],
+  KI_Regeln: [
+    'regel_id',
+    'regel_text',
+    'aktiv',
+    'erstellt_am',
+  ],
+  Fristen: [
+    'frist_id',
+    'titel',
+    'faellig_am',
+    'wohnung_id',
+    'kategorie',
+    'erledigt',
+    'notiz',
+  ],
   KI_Protokoll: [
     'protokoll_id',
     'zeitstempel',
@@ -193,6 +220,20 @@ function verifySecret_(provided) {
   return String(provided || '') === String(API_SECRET);
 }
 
+function getMetaUrls_(ss) {
+  let driveFolderUrl = '';
+  try {
+    const rootFolder = getOrCreateFolder_(DriveApp.getRootFolder(), ARCHIVE_ROOT_FOLDER);
+    driveFolderUrl = rootFolder.getUrl();
+  } catch (e) {
+    driveFolderUrl = '';
+  }
+  return {
+    spreadsheetUrl: ss.getUrl(),
+    driveFolderUrl: driveFolderUrl,
+  };
+}
+
 function doGet(e) {
   try {
     if (!verifySecret_(e && e.parameter && e.parameter.secret)) {
@@ -201,19 +242,28 @@ function doGet(e) {
     const action = (e && e.parameter && e.parameter.action) || 'readAll';
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     ensureSchema_(ss);
+    const meta = getMetaUrls_(ss);
 
     if (action === 'ping') {
       return jsonResponse_({
         ok: true,
         app: 'ImmoPilot',
         sheets: Object.keys(SCHEMA),
+        spreadsheetUrl: meta.spreadsheetUrl,
+        driveFolderUrl: meta.driveFolderUrl,
         timestamp: new Date().toISOString(),
       });
     }
 
     if (action === 'readAll') {
       const data = readAllSheets_(ss);
-      return jsonResponse_({ ok: true, data: data, timestamp: new Date().toISOString() });
+      return jsonResponse_({
+        ok: true,
+        data: data,
+        spreadsheetUrl: meta.spreadsheetUrl,
+        driveFolderUrl: meta.driveFolderUrl,
+        timestamp: new Date().toISOString(),
+      });
     }
 
     return jsonResponse_({ ok: false, error: 'Unbekannte GET-Aktion: ' + action });
@@ -232,12 +282,15 @@ function doPost(e) {
     const action = body.action || 'syncAll';
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     ensureSchema_(ss);
+    const meta = getMetaUrls_(ss);
 
     if (action === 'syncAll') {
       const result = writeAllSheets_(ss, body.data || {});
       return jsonResponse_({
         ok: true,
         counts: result,
+        spreadsheetUrl: meta.spreadsheetUrl,
+        driveFolderUrl: meta.driveFolderUrl,
         timestamp: new Date().toISOString(),
       });
     }
@@ -247,13 +300,21 @@ function doPost(e) {
       return jsonResponse_({
         ok: true,
         file: uploaded,
+        spreadsheetUrl: meta.spreadsheetUrl,
+        driveFolderUrl: meta.driveFolderUrl,
         timestamp: new Date().toISOString(),
       });
     }
 
     if (action === 'readAll') {
       const data = readAllSheets_(ss);
-      return jsonResponse_({ ok: true, data: data, timestamp: new Date().toISOString() });
+      return jsonResponse_({
+        ok: true,
+        data: data,
+        spreadsheetUrl: meta.spreadsheetUrl,
+        driveFolderUrl: meta.driveFolderUrl,
+        timestamp: new Date().toISOString(),
+      });
     }
 
     if (action === 'syncEmails') {
@@ -291,6 +352,13 @@ function ensureSchema_(ss) {
     } else if (sheet.getLastRow() === 0) {
       sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
       sheet.setFrozenRows(1);
+    } else {
+      // Fehlende neue Spalten am Ende automatisch ergänzen (Upgrade-sicher)
+      const currentCols = Math.max(1, sheet.getLastColumn());
+      const existingHeaders = sheet.getRange(1, 1, 1, currentCols).getValues()[0].map(String);
+      if (existingHeaders.length < headers.length) {
+        sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+      }
     }
   });
 }

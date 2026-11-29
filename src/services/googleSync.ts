@@ -4,15 +4,29 @@ import type {
   EigenheimSteuerBeleg,
   EigenheimZaehler,
   EmailEingang,
+  Frist,
   ImmoDataState,
   KiProtokoll,
+  KiRegel,
   Kontakt,
   Mieter,
   NkAbrechnung,
+  ObjektTyp,
   SteuerBeleg,
   Stromzaehler,
   Wohnung,
 } from '../types/immo';
+
+export interface SyncProxyConfig {
+  workerUrl?: string;
+  workerAccessToken?: string;
+  useWorkerProxyForSheets?: boolean;
+}
+
+export interface SyncMetaUrls {
+  spreadsheetUrl?: string;
+  driveFolderUrl?: string;
+}
 
 interface SheetApiResponse<T = unknown> {
   ok: boolean;
@@ -23,6 +37,8 @@ interface SheetApiResponse<T = unknown> {
     driveUrl: string;
     folderPath: string;
   };
+  spreadsheetUrl?: string;
+  driveFolderUrl?: string;
   error?: string;
   timestamp?: string;
 }
@@ -56,14 +72,67 @@ function safeJsonParse<T>(v: unknown, fallback: T): T {
   }
 }
 
+async function callAppsScript(
+  scriptUrl: string,
+  method: 'GET' | 'POST',
+  opts: {
+    query?: Record<string, string>;
+    payload?: Record<string, unknown>;
+    proxy?: SyncProxyConfig;
+    timeoutMs?: number;
+  }
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), opts.timeoutMs ?? 25000);
+  try {
+    const workerBase = opts.proxy?.workerUrl?.trim().replace(/\/+$/, '');
+    if (workerBase && opts.proxy?.useWorkerProxyForSheets) {
+      return await fetch(`${workerBase}/api/proxy-sheets`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(opts.proxy.workerAccessToken
+            ? { 'X-Access-Token': opts.proxy.workerAccessToken.trim() }
+            : {}),
+        },
+        body: JSON.stringify({
+          scriptUrl: scriptUrl.trim(),
+          method,
+          query: opts.query,
+          payload: opts.payload,
+        }),
+        signal: controller.signal,
+      });
+    }
+
+    if (method === 'GET') {
+      const qs = new URLSearchParams(opts.query || {}).toString();
+      const sep = scriptUrl.includes('?') ? '&' : '?';
+      return await fetch(`${scriptUrl.trim()}${qs ? sep + qs : ''}`, {
+        method: 'GET',
+        signal: controller.signal,
+      });
+    }
+
+    return await fetch(scriptUrl.trim(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(opts.payload || {}),
+      signal: controller.signal,
+    });
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 function serializeStateForSheets(state: ImmoDataState): Record<string, unknown[]> {
   return {
-    Wohnungen: state.wohnungen,
+    Wohnungen: state.wohnungen.map(({ titelbild_blob_id: _omit, ...rest }) => rest),
     Mieter: state.mieter,
     Kontakte: state.kontakte,
     Aktivitaeten: state.aktivitaeten,
     Dokumente: state.dokumente.map(({ local_blob_id: _omit, ...rest }) => rest),
-    Stromzaehler: state.stromzaehler.map(({ historie, ...rest }) => ({
+    Stromzaehler: state.stromzaehler.map(({ historie, referenz_bild_blob_id: _omit, ...rest }) => ({
       ...rest,
       historie_json: JSON.stringify(historie ?? []),
     })),
@@ -72,16 +141,21 @@ function serializeStateForSheets(state: ImmoDataState): Record<string, unknown[]
       positionen_json: JSON.stringify(positionen ?? []),
     })),
     Steuer_Belege: state.steuer_belege,
-    Eigenheim_Zaehler: (state.eigenheim_zaehler ?? []).map(({ historie, betankungen, ...rest }) => ({
-      ...rest,
-      historie_json: JSON.stringify(historie ?? []),
-      betankungen_json: JSON.stringify(betankungen ?? []),
-    })),
+    Eigenheim_Zaehler: (state.eigenheim_zaehler ?? []).map(
+      ({ historie, betankungen, kalibrierpunkte, ...rest }) => ({
+        ...rest,
+        historie_json: JSON.stringify(historie ?? []),
+        betankungen_json: JSON.stringify(betankungen ?? []),
+        kalibrierpunkte_json: JSON.stringify(kalibrierpunkte ?? []),
+      })
+    ),
     Eigenheim_Steuer: state.eigenheim_steuer ?? [],
     Email_Posteingang: (state.email_posteingang ?? []).map(({ anhaenge, ...rest }) => ({
       ...rest,
       anhaenge_json: JSON.stringify(anhaenge ?? []),
     })),
+    KI_Regeln: state.ki_regeln ?? [],
+    Fristen: state.fristen ?? [],
     KI_Protokoll: state.ki_protokoll.slice(0, 150),
   };
 }
@@ -89,6 +163,9 @@ function serializeStateForSheets(state: ImmoDataState): Record<string, unknown[]
 function deserializeSheetsToState(raw: Record<string, Array<Record<string, unknown>>>): ImmoDataState {
   const wohnungen: Wohnung[] = (raw.Wohnungen ?? []).map((r) => ({
     wohnung_id: String(r.wohnung_id ?? ''),
+    objekt_typ: (['MIETE', 'EIGEN', 'FERIEN'].includes(String(r.objekt_typ))
+      ? String(r.objekt_typ)
+      : 'MIETE') as ObjektTyp,
     eigentuemer: String(r.eigentuemer) === 'MUTTER' ? 'MUTTER' : 'ICH',
     strasse_hausnr: String(r.strasse_hausnr ?? ''),
     plz_ort: String(r.plz_ort ?? ''),
@@ -99,6 +176,10 @@ function deserializeSheetsToState(raw: Record<string, Array<Record<string, unkno
     me_anteil: toNum(r.me_anteil),
     grundsteuer_jahr: toNum(r.grundsteuer_jahr),
     breitbandkabel_jahr: toNum(r.breitbandkabel_jahr),
+    kaufpreis_inkl_nk: toOptNum(r.kaufpreis_inkl_nk),
+    eigenkapital: toOptNum(r.eigenkapital),
+    titelbild_url: r.titelbild_url ? String(r.titelbild_url) : undefined,
+    icon_badge: r.icon_badge ? String(r.icon_badge) : undefined,
   }));
 
   const mieter: Mieter[] = (raw.Mieter ?? []).map((r) => ({
@@ -170,6 +251,8 @@ function deserializeSheetsToState(raw: Record<string, Array<Record<string, unkno
     letzter_stand_gesamt: toOptNum(r.letzter_stand_gesamt),
     ablesedatum: r.ablesedatum ? String(r.ablesedatum) : undefined,
     dokument_id: r.dokument_id ? String(r.dokument_id) : undefined,
+    referenz_bild_url: r.referenz_bild_url ? String(r.referenz_bild_url) : undefined,
+    referenz_wert: r.referenz_wert ? String(r.referenz_wert) : undefined,
     historie: safeJsonParse(r.historie_json, []),
   }));
 
@@ -185,6 +268,8 @@ function deserializeSheetsToState(raw: Record<string, Array<Record<string, unkno
     vorauszahlungen_gesamt: toNum(r.vorauszahlungen_gesamt),
     vorjahr_umlagefaehig_gesamt: toOptNum(r.vorjahr_umlagefaehig_gesamt),
     status: (String(r.status || 'ENTWURF') as NkAbrechnung['status']),
+    version: toOptNum(r.version),
+    archiviert_pdf_url: r.archiviert_pdf_url ? String(r.archiviert_pdf_url) : undefined,
     dokument_id: r.dokument_id ? String(r.dokument_id) : undefined,
     erstellt_am: String(r.erstellt_am ?? ''),
     positionen: safeJsonParse(r.positionen_json, []),
@@ -214,10 +299,13 @@ function deserializeSheetsToState(raw: Record<string, Array<Record<string, unkno
     aktueller_nebenwert: toOptNum(r.aktueller_nebenwert),
     nebenwert_label: r.nebenwert_label ? String(r.nebenwert_label) : undefined,
     kapazitaet_liter: toOptNum(r.kapazitaet_liter),
+    skala_max_cm: toOptNum(r.skala_max_cm),
+    reserve_bodensatz_liter: toOptNum(r.reserve_bodensatz_liter),
     pv_kwp: toOptNum(r.pv_kwp),
     ablesedatum: r.ablesedatum ? String(r.ablesedatum) : undefined,
     historie: safeJsonParse(r.historie_json, []),
     betankungen: safeJsonParse(r.betankungen_json, []),
+    kalibrierpunkte: safeJsonParse(r.kalibrierpunkte_json, []),
   }));
 
   const eigenheim_steuer: EigenheimSteuerBeleg[] = (raw.Eigenheim_Steuer ?? []).map((r) => ({
@@ -254,6 +342,23 @@ function deserializeSheetsToState(raw: Record<string, Array<Record<string, unkno
     ki_zusammenfassung: r.ki_zusammenfassung ? String(r.ki_zusammenfassung) : undefined,
   }));
 
+  const ki_regeln: KiRegel[] = (raw.KI_Regeln ?? []).map((r) => ({
+    regel_id: String(r.regel_id ?? ''),
+    regel_text: String(r.regel_text ?? ''),
+    aktiv: toBool(r.aktiv, true),
+    erstellt_am: String(r.erstellt_am ?? ''),
+  }));
+
+  const fristen: Frist[] = (raw.Fristen ?? []).map((r) => ({
+    frist_id: String(r.frist_id ?? ''),
+    titel: String(r.titel ?? ''),
+    faellig_am: String(r.faellig_am ?? ''),
+    wohnung_id: String(r.wohnung_id || 'HAUS'),
+    kategorie: (String(r.kategorie || 'SONSTIGES') as Frist['kategorie']),
+    erledigt: toBool(r.erledigt, false),
+    notiz: r.notiz ? String(r.notiz) : undefined,
+  }));
+
   const ki_protokoll: KiProtokoll[] = (raw.KI_Protokoll ?? []).map((r) => ({
     protokoll_id: String(r.protokoll_id ?? ''),
     zeitstempel: String(r.zeitstempel ?? ''),
@@ -277,36 +382,51 @@ function deserializeSheetsToState(raw: Record<string, Array<Record<string, unkno
     eigenheim_zaehler,
     eigenheim_steuer,
     email_posteingang,
+    ki_regeln,
+    fristen,
     ki_protokoll,
   };
 }
 
 export async function testAppsScriptConnection(
   scriptUrl: string,
-  secret = ''
-): Promise<{ ok: boolean; message: string }> {
+  secret = '',
+  proxy?: SyncProxyConfig
+): Promise<{ ok: boolean; message: string; spreadsheetUrl?: string; driveFolderUrl?: string }> {
   if (!scriptUrl.trim()) {
     return { ok: false, message: 'Keine Google Apps Script URL hinterlegt.' };
   }
   try {
-    const sep = scriptUrl.includes('?') ? '&' : '?';
-    const secretParam = secret.trim() ? `&secret=${encodeURIComponent(secret.trim())}` : '';
-    const res = await fetch(`${scriptUrl.trim()}${sep}action=ping${secretParam}`, { method: 'GET' });
+    const query: Record<string, string> = { action: 'ping' };
+    if (secret.trim()) query.secret = secret.trim();
+    const res = await callAppsScript(scriptUrl, 'GET', { query, proxy, timeoutMs: 15000 });
     const json = (await res.json()) as SheetApiResponse;
     if (json.ok) {
-      return { ok: true, message: 'Verbunden – alle Tabellenblätter bereit.' };
+      return {
+        ok: true,
+        message: 'Verbunden – alle Tabellenblätter bereit.',
+        spreadsheetUrl: json.spreadsheetUrl,
+        driveFolderUrl: json.driveFolderUrl,
+      };
     }
     return { ok: false, message: json.error || 'Unerwartete Antwort vom Script.' };
   } catch (err) {
-    return { ok: false, message: `Verbindungsfehler: ${err instanceof Error ? err.message : String(err)}` };
+    return {
+      ok: false,
+      message: `Verbindungsfehler: ${err instanceof Error ? err.message : String(err)}`,
+    };
   }
 }
 
-export async function fetchAllFromSheets(scriptUrl: string, secret = ''): Promise<ImmoDataState | null> {
-  if (!scriptUrl.trim()) return null;
-  const sep = scriptUrl.includes('?') ? '&' : '?';
-  const secretParam = secret.trim() ? `&secret=${encodeURIComponent(secret.trim())}` : '';
-  const res = await fetch(`${scriptUrl.trim()}${sep}action=readAll${secretParam}`, { method: 'GET' });
+export async function fetchAllFromSheets(
+  scriptUrl: string,
+  secret = '',
+  proxy?: SyncProxyConfig
+): Promise<{ data: ImmoDataState | null; meta: SyncMetaUrls }> {
+  if (!scriptUrl.trim()) return { data: null, meta: {} };
+  const query: Record<string, string> = { action: 'readAll' };
+  if (secret.trim()) query.secret = secret.trim();
+  const res = await callAppsScript(scriptUrl, 'GET', { query, proxy, timeoutMs: 25000 });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const json = (await res.json()) as SheetApiResponse<Record<string, Array<Record<string, unknown>>>>;
   if (!json.ok || !json.data) {
@@ -319,34 +439,44 @@ export async function fetchAllFromSheets(scriptUrl: string, secret = ''): Promis
     parsed.dokumente.length > 0 ||
     parsed.kontakte.length > 0 ||
     parsed.eigenheim_zaehler.length > 0;
-  return hasAnyRow ? parsed : null;
+  return {
+    data: hasAnyRow ? parsed : null,
+    meta: {
+      spreadsheetUrl: json.spreadsheetUrl,
+      driveFolderUrl: json.driveFolderUrl,
+    },
+  };
 }
 
 export async function syncAllToSheets(
   scriptUrl: string,
   state: ImmoDataState,
-  secret = ''
-): Promise<boolean> {
-  if (!scriptUrl.trim()) return false;
-  // text/plain vermeidet CORS-Preflight-Probleme bei Google Apps Script Web-Apps
-  const res = await fetch(scriptUrl.trim(), {
-    method: 'POST',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({
+  secret = '',
+  proxy?: SyncProxyConfig
+): Promise<SyncMetaUrls> {
+  if (!scriptUrl.trim()) return {};
+  const res = await callAppsScript(scriptUrl, 'POST', {
+    payload: {
       action: 'syncAll',
       secret: secret.trim(),
       data: serializeStateForSheets(state),
-    }),
+    },
+    proxy,
+    timeoutMs: 25000,
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const json = (await res.json()) as SheetApiResponse;
   if (!json.ok) throw new Error(json.error || 'Sync fehlgeschlagen');
-  return true;
+  return {
+    spreadsheetUrl: json.spreadsheetUrl,
+    driveFolderUrl: json.driveFolderUrl,
+  };
 }
 
 export interface DriveUploadParams {
   scriptUrl: string;
   secret?: string;
+  proxy?: SyncProxyConfig;
   base64Data: string;
   mimeType: string;
   originalName: string;
@@ -359,78 +489,65 @@ export async function uploadFileToDrive(
   params: DriveUploadParams
 ): Promise<{ driveUrl: string; fileName: string; folderPath: string } | null> {
   if (!params.scriptUrl.trim()) return null;
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 20000);
-  try {
-    const res = await fetch(params.scriptUrl.trim(), {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({
-        action: 'uploadFile',
-        secret: (params.secret || '').trim(),
-        base64Data: params.base64Data,
-        mimeType: params.mimeType,
-        originalName: params.originalName,
-        wohnungId: params.wohnungId,
-        docType: params.docType,
-        belegdatum: params.belegdatum,
-      }),
-      signal: controller.signal,
-    });
-    if (!res.ok) throw new Error(`Drive-Upload HTTP ${res.status}`);
-    const json = (await res.json()) as SheetApiResponse;
-    if (!json.ok || !json.file) {
-      throw new Error(json.error || 'Drive-Upload fehlgeschlagen');
-    }
-    return {
-      driveUrl: json.file.driveUrl,
-      fileName: json.file.fileName,
-      folderPath: json.file.folderPath,
-    };
-  } finally {
-    window.clearTimeout(timer);
+  const res = await callAppsScript(params.scriptUrl, 'POST', {
+    payload: {
+      action: 'uploadFile',
+      secret: (params.secret || '').trim(),
+      base64Data: params.base64Data,
+      mimeType: params.mimeType,
+      originalName: params.originalName,
+      wohnungId: params.wohnungId,
+      docType: params.docType,
+      belegdatum: params.belegdatum,
+    },
+    proxy: params.proxy,
+    timeoutMs: 30000,
+  });
+  if (!res.ok) throw new Error(`Drive-Upload HTTP ${res.status}`);
+  const json = (await res.json()) as SheetApiResponse;
+  if (!json.ok || !json.file) {
+    throw new Error(json.error || 'Drive-Upload fehlgeschlagen');
   }
+  return {
+    driveUrl: json.file.driveUrl,
+    fileName: json.file.fileName,
+    folderPath: json.file.folderPath,
+  };
 }
 
 export async function triggerGmailSync(
   scriptUrl: string,
-  secret = ''
+  secret = '',
+  proxy?: SyncProxyConfig
 ): Promise<{ importedCount: number; emails: EmailEingang[] }> {
   if (!scriptUrl.trim()) {
     throw new Error('Keine Google Apps Script URL hinterlegt.');
   }
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 30000);
+  const res = await callAppsScript(scriptUrl, 'POST', {
+    payload: { action: 'syncEmails', secret: secret.trim() },
+    proxy,
+    timeoutMs: 30000,
+  });
+  if (!res.ok) throw new Error(`Gmail-Sync HTTP ${res.status}`);
+  const text = await res.text();
+  let json: {
+    ok: boolean;
+    importedCount?: number;
+    emails?: EmailEingang[];
+    error?: string;
+  };
   try {
-    const res = await fetch(scriptUrl.trim(), {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ action: 'syncEmails', secret: secret.trim() }),
-      signal: controller.signal,
-    });
-    if (!res.ok) throw new Error(`Gmail-Sync HTTP ${res.status}`);
-    const text = await res.text();
-    let json: {
-      ok: boolean;
-      importedCount?: number;
-      emails?: EmailEingang[];
-      error?: string;
-    };
-    try {
-      json = JSON.parse(text);
-    } catch {
-      throw new Error(
-        'Apps Script braucht Gmail-Freigabe: Bitte im Apps Script Editor einmal oben „syncGmailInboxTrigger“ ausführen & Berechtigung zulassen.'
-      );
-    }
-    if (!json.ok) {
-      throw new Error(json.error || 'Gmail-Abruf fehlgeschlagen');
-    }
-    return {
-      importedCount: json.importedCount ?? 0,
-      emails: json.emails ?? [],
-    };
-  } finally {
-    window.clearTimeout(timer);
+    json = JSON.parse(text);
+  } catch {
+    throw new Error(
+      'Apps Script braucht Gmail-Freigabe: Bitte im Apps Script Editor einmal oben „syncGmailInboxTrigger“ ausführen & Berechtigung zulassen.'
+    );
   }
+  if (!json.ok) {
+    throw new Error(json.error || 'Gmail-Abruf fehlgeschlagen');
+  }
+  return {
+    importedCount: json.importedCount ?? 0,
+    emails: json.emails ?? [],
+  };
 }

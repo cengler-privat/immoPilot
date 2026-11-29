@@ -27,11 +27,17 @@ export function AkteModal({ wohnungId, onClose }: AkteModalProps) {
 
   const isHaus = wohnungId === 'HAUS';
   const isEigenheim = wohnungId === 'EIGENHEIM';
+  const whg = data.wohnungen.find((w) => w.wohnung_id === wohnungId);
   const title = isHaus
     ? 'Haus-Akte (Gesamthaus / Allgemein)'
     : isEigenheim
     ? 'Eigenheim-Akte (Privat)'
     : `Akte · ${getWohnungLabel(wohnungId, data.wohnungen)}`;
+  const typBadge = isHaus
+    ? 'HAUS'
+    : isEigenheim
+    ? 'EIGEN'
+    : whg?.objekt_typ || 'MIETE';
 
   const docs = data.dokumente.filter((d) => d.wohnung_id === wohnungId);
   const acts = data.aktivitaeten.filter((a) => a.wohnung_id === wohnungId);
@@ -47,14 +53,41 @@ export function AkteModal({ wohnungId, onClose }: AkteModalProps) {
           className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#262E42] bg-[#141925]"
           onClick={(e) => e.stopPropagation()}
         >
-          {/* Header */}
-          <div className="flex items-center justify-between border-b border-[#262E42] px-4 py-3.5">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#EAB308]/15 text-[#FACC15]">
-                {isHaus ? <Building2 className="h-5 w-5" /> : <FolderOpen className="h-5 w-5" />}
-              </span>
+          {/* Aktiver Objekt-Banner */}
+          <div className="flex items-center justify-between border-b border-[#EAB308]/30 bg-gradient-to-r from-[#1a2030] to-[#141925] px-4 py-3.5">
+            <div className="flex items-center gap-3">
+              {whg?.titelbild_url ? (
+                <img
+                  src={whg.titelbild_url}
+                  alt={title}
+                  className="h-10 w-10 rounded-xl border border-[#EAB308]/40 object-cover"
+                />
+              ) : (
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EAB308]/15 text-lg text-[#FACC15]">
+                  {whg?.icon_badge ? (
+                    whg.icon_badge
+                  ) : isHaus ? (
+                    <Building2 className="h-5 w-5" />
+                  ) : (
+                    <FolderOpen className="h-5 w-5" />
+                  )}
+                </span>
+              )}
               <div>
-                <h2 className="text-sm font-semibold text-white">{title}</h2>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-sm font-semibold text-white">{title}</h2>
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                      typBadge === 'EIGEN'
+                        ? 'bg-emerald-500/15 text-emerald-300'
+                        : typBadge === 'FERIEN'
+                        ? 'bg-sky-500/15 text-sky-300'
+                        : 'bg-[#EAB308]/15 text-[#FACC15]'
+                    }`}
+                  >
+                    {typBadge}
+                  </span>
+                </div>
                 <p className="text-[11px] text-slate-400">
                   {docs.length} Belege · {acts.length} Vorgänge · {meters.length} Zähler
                 </p>

@@ -45,12 +45,17 @@ export const EMPTY_DATA_STATE: ImmoDataState = {
       einheit: 'L',
       aktueller_stand: 0,
       kapazitaet_liter: 7000,
+      skala_max_cm: 150,
+      reserve_bodensatz_liter: 350,
       historie: [],
       betankungen: [],
+      kalibrierpunkte: [],
     },
   ],
   eigenheim_steuer: [],
   email_posteingang: [],
+  ki_regeln: [],
+  fristen: [],
   ki_protokoll: [],
 };
 
@@ -58,6 +63,7 @@ export const SEED_DATA_STATE: ImmoDataState = {
   wohnungen: [
     {
       wohnung_id: 'WHG-005',
+      objekt_typ: 'MIETE',
       eigentuemer: 'ICH',
       strasse_hausnr: 'Bahnhofstraße 18',
       plz_ort: '71034 Böblingen',
@@ -68,9 +74,13 @@ export const SEED_DATA_STATE: ImmoDataState = {
       me_anteil: 118.4,
       grundsteuer_jahr: 248.6,
       breitbandkabel_jahr: 0,
+      kaufpreis_inkl_nk: 185000,
+      eigenkapital: 55000,
+      icon_badge: '🏢',
     },
     {
       wohnung_id: 'WHG-002',
+      objekt_typ: 'MIETE',
       eigentuemer: 'MUTTER',
       strasse_hausnr: 'Bahnhofstraße 18',
       plz_ort: '71034 Böblingen',
@@ -81,6 +91,8 @@ export const SEED_DATA_STATE: ImmoDataState = {
       me_anteil: 93.2,
       grundsteuer_jahr: 196.4,
       breitbandkabel_jahr: 0,
+      kaufpreis_inkl_nk: 148000,
+      icon_badge: '🏠',
     },
   ],
   mieter: [
@@ -432,10 +444,13 @@ export const SEED_DATA_STATE: ImmoDataState = {
       einheit: 'L',
       aktueller_stand: 4250,
       kapazitaet_liter: 7000,
+      skala_max_cm: 150,
+      reserve_bodensatz_liter: 350,
+      aktueller_skala_cm: 91,
       ablesedatum: '2026-11-01',
       historie: [
         { datum: '2026-04-15', wert: 5800, notiz: 'Nach Betankung' },
-        { datum: '2026-11-01', wert: 4250, notiz: 'Peilstab abgelesen' },
+        { datum: '2026-11-01', wert: 4250, notiz: 'Peilstab abgelesen (91 cm)' },
       ],
       betankungen: [
         {
@@ -447,6 +462,9 @@ export const SEED_DATA_STATE: ImmoDataState = {
           lieferant: 'Heizöl-Express Süd',
           fuellstand_nachher_liter: 5800,
         },
+      ],
+      kalibrierpunkte: [
+        { id: 'KAL-1', datum: '2026-04-15', skala_cm: 124, liter: 5800, notiz: 'Nach Betankung' },
       ],
     },
   ],
@@ -477,5 +495,24 @@ export const SEED_DATA_STATE: ImmoDataState = {
     },
   ],
   email_posteingang: [],
+  ki_regeln: [
+    {
+      regel_id: 'RGL-001',
+      regel_text: 'Rechnungen von Thermomess immer als Wasser/Heizung für die jeweilige Wohnung zuordnen.',
+      aktiv: true,
+      erstellt_am: '2026-11-01',
+    },
+  ],
+  fristen: [
+    {
+      frist_id: 'FRS-001',
+      titel: 'NK-Abrechnung 2025 Versandfrist (§ 556 BGB)',
+      faellig_am: '2026-12-20',
+      wohnung_id: 'WHG-005',
+      kategorie: 'NK_FRIST',
+      erledigt: false,
+      notiz: 'Muss spätestens bis 31.12.2026 beim Mieter eingehen.',
+    },
+  ],
   ki_protokoll: [],
 };

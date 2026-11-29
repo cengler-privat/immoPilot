@@ -1,0 +1,13 @@
+name = "immopilot-api"
+main = "src/index.js"
+compatibility_date = "2026-01-15"
+
+[vars]
+RATE_LIMIT_PER_MIN = "30"
+# Optional: zusätzliche erlaubte Origins (kommasepariert), z.B.:
+# ALLOWED_ORIGINS = "https://immopilot.englers.win"
+
+# Optional: Eigene Domain in Cloudflare anbinden:
+# routes = [
+#   { pattern = "immopilot-api.englers.win", custom_domain = true }
+# ]

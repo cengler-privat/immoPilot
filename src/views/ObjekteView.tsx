@@ -3,6 +3,7 @@ import {
   Building2,
   CheckCircle2,
   Clock,
+  FileText,
   FolderOpen,
   History,
   Home,
@@ -13,9 +14,10 @@ import {
   X,
 } from 'lucide-react';
 import { AkteModal } from '../components/AkteModal';
-import { MultiSourceUploader } from '../components/MultiSourceUploader';
+import { UploadPlusMenu } from '../components/UploadPlusMenu';
+import { VorlagenModal } from '../components/VorlagenModal';
 import { useImmo } from '../store/useImmoStore';
-import type { Eigentuemer, KontaktKategorie, UploadedSourceFile } from '../types/immo';
+import type { Eigentuemer, KontaktKategorie, ObjektTyp, UploadedSourceFile, Wohnung } from '../types/immo';
 import { formatDateDe, formatEur, getWohnungLabel, isMieterAktiv, todayIso } from '../utils/format';
 
 interface ObjekteViewProps {
@@ -25,7 +27,9 @@ interface ObjekteViewProps {
 export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
   const { data, addWohnung, addMieter, addKontakt, addAktivitaet, toggleAktivitaetStatus } = useImmo();
   const [subTab, setSubTab] = useState<'OBJEKTE' | 'KONTAKTE'>('OBJEKTE');
+  const [portfolioFilter, setPortfolioFilter] = useState<'ALLE' | 'MIETE' | 'EIGEN_FERIEN'>('ALLE');
   const [akteTarget, setAkteTarget] = useState<string | null>(null);
+  const [vorlagenTarget, setVorlagenTarget] = useState<Wohnung | null>(null);
   const [showHistoryMap, setShowHistoryMap] = useState<Record<string, boolean>>({});
 
   // Modals
@@ -35,6 +39,9 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
   const [showAktModal, setShowAktModal] = useState(false);
 
   // + Wohnung State
+  const [whgObjTyp, setWhgObjTyp] = useState<ObjektTyp>('MIETE');
+  const [whgIcon, setWhgIcon] = useState('🏢');
+  const [whgKaufpreis, setWhgKaufpreis] = useState('');
   const [whgNr, setWhgNr] = useState('');
   const [whgEigentuemer, setWhgEigentuemer] = useState<Eigentuemer>('ICH');
   const [whgStrasse, setWhgStrasse] = useState('Bahnhofstraße 18');
@@ -78,6 +85,7 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
     e.preventDefault();
     if (!whgLage.trim()) return;
     addWohnung({
+      objekt_typ: whgObjTyp,
       eigentuemer: whgEigentuemer,
       strasse_hausnr: whgStrasse.trim(),
       plz_ort: whgPlzOrt.trim(),
@@ -88,10 +96,13 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
       me_anteil: Number(whgMe.replace(',', '.')) || 0,
       grundsteuer_jahr: Number(whgGrundsteuer.replace(',', '.')) || 0,
       breitbandkabel_jahr: 0,
+      kaufpreis_inkl_nk: whgKaufpreis ? Number(whgKaufpreis.replace(',', '.')) : undefined,
+      icon_badge: whgIcon,
     });
     setShowWhgModal(false);
     setWhgNr('');
     setWhgLage('');
+    setWhgKaufpreis('');
   };
 
   const handleSaveMieter = async (e: React.FormEvent) => {
@@ -220,186 +231,267 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
 
       {subTab === 'OBJEKTE' ? (
         <div className="space-y-3.5">
-          {/* Zentrale Haus-Akte (Wohnung_ID = "HAUS") */}
-          <div className="flex flex-col justify-between gap-3 rounded-2xl border border-[#EAB308]/35 bg-gradient-to-r from-[#141925] to-[#171d2c] p-4 sm:flex-row sm:items-center">
-            <div className="flex items-center gap-3">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EAB308]/15 text-[#FACC15]">
-                <Building2 className="h-5 w-5" />
-              </span>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="text-sm font-semibold text-white">Gesamthaus / Allgemein</h2>
-                  <span className="rounded bg-[#EAB308]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#FACC15]">
-                    HAUS
-                  </span>
-                </div>
-                <p className="mt-0.5 text-xs text-slate-400">
-                  Versicherung, Dach, Treppenhaus, WEG &amp; Grundsteuer · {hausDocsCount} Belege ·{' '}
-                  {hausOpenActs} offen
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setAkteTarget('HAUS')}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#EAB308]/50 bg-[#0E121B] px-3.5 py-2 text-xs font-semibold text-[#FACC15] transition hover:bg-[#EAB308]/15"
-            >
-              <Building2 className="h-3.5 w-3.5" />
-              Haus-Akte
-            </button>
+          {/* Portfolio-Filter-Pill: Alle | Vermietung | Eigennutzung & FeWo */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: 'ALLE', label: 'Alle' },
+                { id: 'MIETE', label: 'Vermietung' },
+                { id: 'EIGEN_FERIEN', label: 'Eigennutzung & FeWo' },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setPortfolioFilter(f.id)}
+                className={`rounded-full px-3 py-1 text-[11px] font-medium transition ${
+                  portfolioFilter === f.id
+                    ? 'bg-[#EAB308]/20 text-[#FACC15] ring-1 ring-[#EAB308]/50'
+                    : 'border border-[#262E42] bg-[#141925] text-slate-400 hover:text-white'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
           </div>
 
-          {/* Wohnungskarten (Strikte Trennung Wohnung vs. Mieter) */}
-          <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
-            {data.wohnungen.map((w) => {
-              const allMieter = data.mieter.filter((m) => m.wohnung_id === w.wohnung_id);
-              const activeMieter = allMieter.filter((m) => isMieterAktiv(m));
-              const historicMieter = allMieter.filter((m) => !isMieterAktiv(m));
-              const docCount = data.dokumente.filter((d) => d.wohnung_id === w.wohnung_id).length;
-              const showHist = Boolean(showHistoryMap[w.wohnung_id]);
+          {/* Zentrale Haus-Akte (Wohnung_ID = "HAUS") */}
+          {portfolioFilter !== 'EIGEN_FERIEN' && (
+            <div className="flex flex-col justify-between gap-3 rounded-2xl border border-[#EAB308]/35 bg-gradient-to-r from-[#141925] to-[#171d2c] p-4 sm:flex-row sm:items-center">
+              <div className="flex items-center gap-3">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EAB308]/15 text-[#FACC15]">
+                  <Building2 className="h-5 w-5" />
+                </span>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-sm font-semibold text-white">Gesamthaus / Allgemein</h2>
+                    <span className="rounded bg-[#EAB308]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#FACC15]">
+                      HAUS
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    Versicherung, Dach, Treppenhaus, WEG &amp; Grundsteuer · {hausDocsCount} Belege ·{' '}
+                    {hausOpenActs} offen
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAkteTarget('HAUS')}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#EAB308]/50 bg-[#0E121B] px-3.5 py-2 text-xs font-semibold text-[#FACC15] transition hover:bg-[#EAB308]/15"
+              >
+                <Building2 className="h-3.5 w-3.5" />
+                Haus-Akte
+              </button>
+            </div>
+          )}
 
-              return (
-                <article
-                  key={w.wohnung_id}
-                  className="flex flex-col justify-between rounded-2xl border border-[#262E42] bg-[#141925] p-4"
-                >
-                  <div>
-                    {/* Kopfzeile Wohnung */}
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <Home className="h-4 w-4 text-[#EAB308]" />
-                          <h3 className="text-sm font-semibold text-white">
-                            Whg {w.wohnungs_nr} · {w.lage}
-                          </h3>
-                          <span
-                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                              w.eigentuemer === 'ICH'
-                                ? 'bg-[#EAB308]/15 text-[#FACC15]'
-                                : 'bg-slate-700/60 text-slate-300'
-                            }`}
-                          >
-                            {w.eigentuemer}
+          {/* Wohnungskarten (Strikte Trennung MIETE vs. EIGEN/FERIEN) */}
+          <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
+            {data.wohnungen
+              .filter((w) => {
+                const typ = w.objekt_typ || 'MIETE';
+                if (portfolioFilter === 'MIETE') return typ === 'MIETE';
+                if (portfolioFilter === 'EIGEN_FERIEN') return typ === 'EIGEN' || typ === 'FERIEN';
+                return true;
+              })
+              .map((w) => {
+                const objTyp = w.objekt_typ || 'MIETE';
+                const isMiete = objTyp === 'MIETE';
+                const allMieter = data.mieter.filter((m) => m.wohnung_id === w.wohnung_id);
+                const activeMieter = allMieter.filter((m) => isMieterAktiv(m));
+                const historicMieter = allMieter.filter((m) => !isMieterAktiv(m));
+                const docCount = data.dokumente.filter((d) => d.wohnung_id === w.wohnung_id).length;
+                const showHist = Boolean(showHistoryMap[w.wohnung_id]);
+
+                // Dezentes Netto-Rendite-Badge nur für MIETE mit Kaufpreis
+                const jahresKalt = activeMieter.reduce((s, m) => s + m.kaltmiete_monat * 12, 0);
+                const nettoRendite =
+                  isMiete && w.kaufpreis_inkl_nk && w.kaufpreis_inkl_nk > 0 && jahresKalt > 0
+                    ? Math.round(((jahresKalt - w.grundsteuer_jahr) / w.kaufpreis_inkl_nk) * 1000) / 10
+                    : null;
+
+                return (
+                  <article
+                    key={w.wohnung_id}
+                    className="flex flex-col justify-between rounded-2xl border border-[#262E42] bg-[#141925] p-4"
+                  >
+                    <div>
+                      {/* Kopfzeile Wohnung */}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start gap-2.5">
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#262E42] bg-[#0E121B] text-base">
+                            {w.icon_badge || (objTyp === 'FERIEN' ? '🌴' : objTyp === 'EIGEN' ? '🏡' : <Home className="h-4 w-4 text-[#EAB308]" />)}
                           </span>
+                          <div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <h3 className="text-sm font-semibold text-white">
+                                {isMiete ? `Whg ${w.wohnungs_nr} · ` : ''}
+                                {w.lage}
+                              </h3>
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                  objTyp === 'EIGEN'
+                                    ? 'bg-emerald-500/15 text-emerald-300'
+                                    : objTyp === 'FERIEN'
+                                    ? 'bg-sky-500/15 text-sky-300'
+                                    : w.eigentuemer === 'ICH'
+                                    ? 'bg-[#EAB308]/15 text-[#FACC15]'
+                                    : 'bg-slate-700/60 text-slate-300'
+                                }`}
+                              >
+                                {objTyp === 'MIETE' ? w.eigentuemer : objTyp}
+                              </span>
+                              {nettoRendite !== null && (
+                                <span className="tabular-nums rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+                                  {nettoRendite.toFixed(1)} % Rendite
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-0.5 text-xs text-slate-400">
+                              {w.strasse_hausnr}, {w.plz_ort}
+                            </div>
+                          </div>
                         </div>
-                        <div className="mt-1 text-xs text-slate-400">
-                          {w.strasse_hausnr}, {w.plz_ort}
+
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {isMiete && (
+                            <button
+                              type="button"
+                              onClick={() => setVorlagenTarget(w)}
+                              title="1-Klick-Dokumentenvorlagen (PDF)"
+                              className="inline-flex items-center gap-1 rounded-xl border border-[#262E42] bg-[#0E121B] px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-[#EAB308]/60 hover:text-[#FACC15]"
+                            >
+                              <FileText className="h-3.5 w-3.5 text-[#EAB308]" />
+                              <span className="hidden sm:inline">Vorlagen</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setAkteTarget(w.wohnung_id)}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-[#262E42] bg-[#0E121B] px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-[#EAB308]/60 hover:text-[#FACC15]"
+                          >
+                            <FolderOpen className="h-3.5 w-3.5 text-[#EAB308]" />
+                            Akte ({docCount})
+                          </button>
                         </div>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => setAkteTarget(w.wohnung_id)}
-                        className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[#262E42] bg-[#0E121B] px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-[#EAB308]/60 hover:text-[#FACC15]"
-                      >
-                        <FolderOpen className="h-3.5 w-3.5 text-[#EAB308]" />
-                        Akte ({docCount})
-                      </button>
-                    </div>
+                      {/* Eckdaten */}
+                      <div className="tabular-nums mt-3 flex flex-wrap gap-2 text-[11px] text-slate-400">
+                        <span className="rounded-lg bg-[#0E121B] px-2 py-1">{w.wohnflaeche_qm} m²</span>
+                        <span className="rounded-lg bg-[#0E121B] px-2 py-1">BJ {w.baujahr}</span>
+                        {isMiete && (
+                          <>
+                            <span className="rounded-lg bg-[#0E121B] px-2 py-1">MEA {w.me_anteil}</span>
+                            <span className="rounded-lg bg-[#0E121B] px-2 py-1">
+                              GrSt {formatEur(w.grundsteuer_jahr)}/J
+                            </span>
+                          </>
+                        )}
+                      </div>
 
-                    {/* Eckdaten */}
-                    <div className="tabular-nums mt-3 flex flex-wrap gap-2 text-[11px] text-slate-400">
-                      <span className="rounded-lg bg-[#0E121B] px-2 py-1">{w.wohnflaeche_qm} m²</span>
-                      <span className="rounded-lg bg-[#0E121B] px-2 py-1">BJ {w.baujahr}</span>
-                      <span className="rounded-lg bg-[#0E121B] px-2 py-1">MEA {w.me_anteil}</span>
-                      <span className="rounded-lg bg-[#0E121B] px-2 py-1">
-                        GrSt {formatEur(w.grundsteuer_jahr)}/J
-                      </span>
-                    </div>
-
-                    {/* Aktiver Mieter */}
-                    <div className="mt-3.5 space-y-2 border-t border-[#262E42] pt-3">
-                      {activeMieter.length === 0 ? (
-                        <div className="rounded-xl border border-dashed border-[#262E42] bg-[#0E121B] px-3 py-2.5 text-xs text-slate-500">
-                          Aktuell Leerstand
+                      {/* Mieter-Sektion STRIKT nur bei MIETE-Objekten */}
+                      {isMiete ? (
+                        <div className="mt-3.5 space-y-2 border-t border-[#262E42] pt-3">
+                          {activeMieter.length === 0 ? (
+                            <div className="rounded-xl border border-dashed border-[#262E42] bg-[#0E121B] px-3 py-2.5 text-xs text-slate-500">
+                              Aktuell Leerstand
+                            </div>
+                          ) : (
+                            activeMieter.map((m) => (
+                              <div
+                                key={m.mieter_id}
+                                className="rounded-xl border border-[#262E42] bg-[#0E121B] p-3"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <div>
+                                    <div className="text-xs font-semibold text-white">{m.name}</div>
+                                    <div className="text-[11px] text-slate-400">
+                                      {m.personen_anzahl} Pers. · seit {formatDateDe(m.einzugsdatum)}
+                                    </div>
+                                  </div>
+                                  <div className="tabular-nums text-right">
+                                    <div className="text-xs font-semibold text-emerald-400">
+                                      {formatEur(m.kaltmiete_monat)} Kalt
+                                    </div>
+                                    <div className="text-[11px] text-slate-400">
+                                      + {formatEur(m.nk_vorauszahlung_monat)} NK
+                                    </div>
+                                  </div>
+                                </div>
+                                {m.nk_vorauszahlung_ab && (
+                                  <div className="mt-1.5 text-[10px] text-[#FACC15]">
+                                    NK-Anpassung ab {formatDateDe(m.nk_vorauszahlung_ab)} (vorher{' '}
+                                    {formatEur(m.nk_vorauszahlung_alt_monat)})
+                                  </div>
+                                )}
+                                {(m.telefon || m.email) && (
+                                  <div className="mt-2 flex flex-wrap gap-2">
+                                    {m.telefon && (
+                                      <a
+                                        href={`tel:${m.telefon}`}
+                                        className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-[#FACC15]"
+                                      >
+                                        <Phone className="h-3 w-3" /> {m.telefon}
+                                      </a>
+                                    )}
+                                    {m.email && (
+                                      <a
+                                        href={`mailto:${m.email}`}
+                                        className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-[#FACC15]"
+                                      >
+                                        <Mail className="h-3 w-3" /> {m.email}
+                                      </a>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            ))
+                          )}
                         </div>
                       ) : (
-                        activeMieter.map((m) => (
-                          <div
-                            key={m.mieter_id}
-                            className="rounded-xl border border-[#262E42] bg-[#0E121B] p-3"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <div>
-                                <div className="text-xs font-semibold text-white">{m.name}</div>
-                                <div className="text-[11px] text-slate-400">
-                                  {m.personen_anzahl} Pers. · seit {formatDateDe(m.einzugsdatum)}
-                                </div>
-                              </div>
-                              <div className="tabular-nums text-right">
-                                <div className="text-xs font-semibold text-emerald-400">
-                                  {formatEur(m.kaltmiete_monat)} Kalt
-                                </div>
-                                <div className="text-[11px] text-slate-400">
-                                  + {formatEur(m.nk_vorauszahlung_monat)} NK
-                                </div>
-                              </div>
-                            </div>
-                            {m.nk_vorauszahlung_ab && (
-                              <div className="mt-1.5 text-[10px] text-[#FACC15]">
-                                NK-Anpassung ab {formatDateDe(m.nk_vorauszahlung_ab)} (vorher{' '}
-                                {formatEur(m.nk_vorauszahlung_alt_monat)})
-                              </div>
-                            )}
-                            {(m.telefon || m.email) && (
-                              <div className="mt-2 flex flex-wrap gap-2">
-                                {m.telefon && (
-                                  <a
-                                    href={`tel:${m.telefon}`}
-                                    className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-[#FACC15]"
-                                  >
-                                    <Phone className="h-3 w-3" /> {m.telefon}
-                                  </a>
-                                )}
-                                {m.email && (
-                                  <a
-                                    href={`mailto:${m.email}`}
-                                    className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-[#FACC15]"
-                                  >
-                                    <Mail className="h-3 w-3" /> {m.email}
-                                  </a>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Historische Vormieter */}
-                  {historicMieter.length > 0 && (
-                    <div className="mt-2.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setShowHistoryMap((prev) => ({ ...prev, [w.wohnung_id]: !prev[w.wohnung_id] }))
-                        }
-                        className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-slate-300"
-                      >
-                        <History className="h-3 w-3" />
-                        {showHist ? 'Vormieter ausblenden' : `${historicMieter.length} historischer Vormieter`}
-                      </button>
-                      {showHist && (
-                        <div className="mt-2 space-y-1.5">
-                          {historicMieter.map((hm) => (
-                            <div
-                              key={hm.mieter_id}
-                              className="flex items-center justify-between rounded-lg border border-[#262E42]/60 bg-[#090B10] px-2.5 py-1.5 text-[11px] text-slate-400"
-                            >
-                              <span>
-                                {hm.name} ({formatDateDe(hm.einzugsdatum)} – {formatDateDe(hm.auszugsdatum)})
-                              </span>
-                              <span className="tabular-nums">{formatEur(hm.kaltmiete_monat)}</span>
-                            </div>
-                          ))}
+                        <div className="mt-3.5 rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2.5 text-[11px] text-slate-400">
+                          {objTyp === 'FERIEN'
+                            ? 'Ferienobjekt · Fokus auf Akte, Instandhaltung & Kontakte (getrennt von Anlage V / NK).'
+                            : 'Eigennutzung · Fokus auf Akte, § 35a EStG, Instandhaltung & Zähler (getrennt von Anlage V / NK).'}
                         </div>
                       )}
                     </div>
-                  )}
-                </article>
-              );
-            })}
+
+                    {/* Historische Vormieter (nur MIETE) */}
+                    {isMiete && historicMieter.length > 0 && (
+                      <div className="mt-2.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setShowHistoryMap((prev) => ({ ...prev, [w.wohnung_id]: !prev[w.wohnung_id] }))
+                          }
+                          className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-slate-300"
+                        >
+                          <History className="h-3 w-3" />
+                          {showHist ? 'Vormieter ausblenden' : `${historicMieter.length} historischer Vormieter`}
+                        </button>
+                        {showHist && (
+                          <div className="mt-2 space-y-1.5">
+                            {historicMieter.map((hm) => (
+                              <div
+                                key={hm.mieter_id}
+                                className="flex items-center justify-between rounded-lg border border-[#262E42]/60 bg-[#090B10] px-2.5 py-1.5 text-[11px] text-slate-400"
+                              >
+                                <span>
+                                  {hm.name} ({formatDateDe(hm.einzugsdatum)} – {formatDateDe(hm.auszugsdatum)})
+                                </span>
+                                <span className="tabular-nums">{formatEur(hm.kaltmiete_monat)}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
           </div>
         </div>
       ) : (
@@ -499,8 +591,17 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
         </div>
       )}
 
-      {/* Akten-Modal */}
+      {/* Akten- & Vorlagen-Modals */}
       <AkteModal wohnungId={akteTarget} onClose={() => setAkteTarget(null)} />
+      <VorlagenModal
+        wohnung={vorlagenTarget}
+        mieter={
+          vorlagenTarget
+            ? data.mieter.find((m) => m.wohnung_id === vorlagenTarget.wohnung_id && isMieterAktiv(m))
+            : undefined
+        }
+        onClose={() => setVorlagenTarget(null)}
+      />
 
       {/* Modal: + Wohnung */}
       {showWhgModal && (
@@ -521,6 +622,22 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div>
+                <label className="mb-1 block text-[11px] text-slate-400">Objekt-Typ</label>
+                <select
+                  value={whgObjTyp}
+                  onChange={(e) => {
+                    const v = e.target.value as ObjektTyp;
+                    setWhgObjTyp(v);
+                    setWhgIcon(v === 'FERIEN' ? '🌴' : v === 'EIGEN' ? '🏡' : '🏢');
+                  }}
+                  className="w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 text-white"
+                >
+                  <option value="MIETE">Vermietung (MIETE)</option>
+                  <option value="EIGEN">Eigennutzung (EIGEN)</option>
+                  <option value="FERIEN">Ferienwohnung (FERIEN)</option>
+                </select>
+              </div>
+              <div>
                 <label className="mb-1 block text-[11px] text-slate-400">Eigentümer</label>
                 <select
                   value={whgEigentuemer}
@@ -532,12 +649,22 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">Whg-Nr.</label>
+                <label className="mb-1 block text-[11px] text-slate-400">Whg-Nr. / Kürzel</label>
                 <input
                   value={whgNr}
                   onChange={(e) => setWhgNr(e.target.value)}
-                  placeholder="z.B. 006"
+                  placeholder="z.B. 006 oder DENIA"
                   className="w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 text-white"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-400">Kaufpreis inkl. NK (€)</label>
+                <input
+                  value={whgKaufpreis}
+                  onChange={(e) => setWhgKaufpreis(e.target.value)}
+                  inputMode="decimal"
+                  placeholder="optional (Rendite)"
+                  className="tabular-nums w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 text-white"
                 />
               </div>
               <div className="col-span-2">
@@ -720,14 +847,14 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
               </div>
             </div>
 
-            <div>
-              <MultiSourceUploader
-                compact
-                label={
-                  mContractFile
-                    ? `Mietvertrag angehängt: ${mContractFile.name}`
-                    : 'Optional: Mietvertrag direkt anhängen'
-                }
+            <div className="flex items-center justify-between rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2">
+              <span className="truncate text-[11px] text-slate-300">
+                {mContractFile
+                  ? `Mietvertrag: ${mContractFile.name}`
+                  : 'Optional: Mietvertrag direkt anhängen'}
+              </span>
+              <UploadPlusMenu
+                buttonLabel="Anhängen"
                 onFileSelected={(f) => setMContractFile(f)}
                 onOpenSettings={onOpenSettings}
               />

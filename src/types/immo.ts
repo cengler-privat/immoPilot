@@ -1,9 +1,12 @@
 export type Eigentuemer = 'ICH' | 'MUTTER';
 
+export type ObjektTyp = 'MIETE' | 'EIGEN' | 'FERIEN';
+
 export type ObjektZuordnung = 'HAUS' | 'EIGENHEIM' | string; // 'HAUS', 'EIGENHEIM' oder konkrete wohnung_id
 
 export interface Wohnung {
   wohnung_id: string;
+  objekt_typ?: ObjektTyp; // Default: 'MIETE'
   eigentuemer: Eigentuemer;
   strasse_hausnr: string;
   plz_ort: string;
@@ -14,6 +17,11 @@ export interface Wohnung {
   me_anteil: number; // Miteigentumsanteil z.B. 112.5 (/1000)
   grundsteuer_jahr: number;
   breitbandkabel_jahr: number;
+  kaufpreis_inkl_nk?: number; // Für EÜR & Rendite
+  eigenkapital?: number;
+  titelbild_url?: string;
+  titelbild_blob_id?: string;
+  icon_badge?: string; // z.B. '🏢', '🏡', '🌴'
 }
 
 export interface Mieter {
@@ -63,10 +71,12 @@ export interface Aktivitaet {
 
 export type DokumentTyp =
   | 'HV_ABRECHNUNG'
+  | 'NK_ABRECHNUNG_FINAL'
   | 'MIETVERTRAG'
   | 'HANDWERKER'
   | 'STEUERBELEG'
   | 'STROMZAEHLER'
+  | 'KONTOAUSZUG'
   | 'KORRESPONDENZ'
   | 'SONSTIGES';
 
@@ -117,7 +127,18 @@ export interface Stromzaehler {
   letzter_stand_gesamt?: number; // Drehstrom Analog
   ablesedatum?: string;
   dokument_id?: string;
+  referenz_bild_url?: string;
+  referenz_bild_blob_id?: string;
+  referenz_wert?: string;
   historie: ZaehlerAblesung[];
+}
+
+export interface KalibrierPunkt {
+  id: string;
+  datum: string;
+  skala_cm: number;
+  liter: number;
+  notiz?: string;
 }
 
 export type EigenheimZaehlerKategorie = 'STROM' | 'PV' | 'WASSER' | 'OELTANK';
@@ -151,10 +172,14 @@ export interface EigenheimZaehler {
   aktueller_nebenwert?: number; // z.B. PV Einspeisung 2.8.0 (kWh)
   nebenwert_label?: string;
   kapazitaet_liter?: number; // z.B. 7000 L Öltank
+  skala_max_cm?: number; // z.B. 150 cm mechanische Skala
+  reserve_bodensatz_liter?: number; // z.B. 350 L nicht nutzbarer Bodensatz
+  aktueller_skala_cm?: number;
   pv_kwp?: number; // z.B. 18.6 kWp
   ablesedatum?: string;
   historie: EigenheimAblesung[];
   betankungen?: OelBetankung[];
+  kalibrierpunkte?: KalibrierPunkt[];
 }
 
 export type EigenheimSteuerKategorie =
@@ -200,7 +225,9 @@ export interface NkAbrechnung {
   positionen: NkPosition[];
   vorauszahlungen_gesamt: number;
   vorjahr_umlagefaehig_gesamt?: number;
-  status: 'ENTWURF' | 'VERSENDET' | 'BEGLICHEN';
+  status: 'ENTWURF' | 'VERSENDET' | 'BEGLICHEN' | 'ARCHIVIERT';
+  version?: number;
+  archiviert_pdf_url?: string;
   dokument_id?: string;
   erstellt_am: string;
 }
@@ -254,6 +281,44 @@ export interface EmailEingang {
   ki_zusammenfassung?: string;
 }
 
+export interface KiRegel {
+  regel_id: string;
+  regel_text: string;
+  aktiv: boolean;
+  erstellt_am: string;
+}
+
+export type FristKategorie = 'WARTUNG' | 'EICHFRIST' | 'NK_FRIST' | 'RAUCHMELDER' | 'SONSTIGES';
+
+export interface Frist {
+  frist_id: string;
+  titel: string;
+  faellig_am: string; // YYYY-MM-DD
+  wohnung_id: ObjektZuordnung;
+  kategorie: FristKategorie;
+  erledigt: boolean;
+  notiz?: string;
+}
+
+export interface BankBuchung {
+  id: string;
+  datum: string;
+  gegenpartei: string;
+  verwendungszweck: string;
+  betrag: number; // positiv = Eingang (Miete), negativ = Ausgang (Hausgeld/Handwerker)
+  typ: 'MIETEINGANG' | 'HAUSGELD' | 'HANDWERKER' | 'SONSTIGES';
+  wohnung_id?: ObjektZuordnung;
+  mieter_id?: string;
+  soll_betrag?: number;
+  status: 'MATCH' | 'ABWEICHUNG' | 'OFFEN';
+}
+
+export interface BankAbgleichResult {
+  dateiname: string;
+  zeitraum?: string;
+  buchungen: BankBuchung[];
+}
+
 export interface ImmoDataState {
   wohnungen: Wohnung[];
   mieter: Mieter[];
@@ -266,15 +331,22 @@ export interface ImmoDataState {
   eigenheim_zaehler: EigenheimZaehler[];
   eigenheim_steuer: EigenheimSteuerBeleg[];
   email_posteingang: EmailEingang[];
+  ki_regeln: KiRegel[];
+  fristen: Frist[];
   ki_protokoll: KiProtokoll[];
 }
 
 export interface AppSettings {
+  workerUrl: string;
+  workerAccessToken: string;
+  useWorkerProxyForSheets: boolean;
   geminiApiKey: string;
   googleAppsScriptUrl: string;
   googleSyncSecret: string;
   googleClientId: string;
   googlePickerApiKey: string;
+  spreadsheetUrl: string;
+  driveFolderUrl: string;
   vermieterName: string;
   vermieterAdresse: string;
   vermieterIban: string;

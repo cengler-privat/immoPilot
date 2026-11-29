@@ -38,7 +38,7 @@ export function ZuordnungsKarte({
   onConfirm,
   onCancel,
 }: ZuordnungsKarteProps) {
-  const { data, addWohnung } = useImmo();
+  const { data, addWohnung, addKiRegel } = useImmo();
   const [typ, setTyp] = useState<DokumentTyp>(initialAnalysis.typ);
   const [wohnungId, setWohnungId] = useState<string>(initialAnalysis.wohnung_id || 'HAUS');
   const [mieterId, setMieterId] = useState<string>(initialAnalysis.mieter_id || '');
@@ -48,6 +48,8 @@ export function ZuordnungsKarte({
     initialAnalysis.betrag !== undefined ? String(initialAnalysis.betrag) : ''
   );
   const [belegdatum, setBelegdatum] = useState<string>(initialAnalysis.belegdatum);
+  const [rememberAsRule, setRememberAsRule] = useState(false);
+  const [ruleText, setRuleText] = useState('');
   const [saving, setSaving] = useState(false);
 
   // 3-Wege-Flow für unbekannte Stromzähler: Erstanlage | Zählertausch | Neue Wohnung
@@ -113,6 +115,14 @@ export function ZuordnungsKarte({
       const parsedBetrag = betragStr.trim()
         ? Number(betragStr.replace(',', '.'))
         : undefined;
+
+      if (rememberAsRule) {
+        const autoRule =
+          ruleText.trim() ||
+          `Belege wie „${titel.trim() || file.name}“ immer als ${typ} dem Objekt ${targetWhgId} zuordnen.`;
+        addKiRegel(autoRule);
+      }
+
       await onConfirm(
         {
           ...initialAnalysis,
@@ -451,6 +461,28 @@ export function ZuordnungsKarte({
               : `${initialAnalysis.zaehler_daten.stand_gesamt} kWh`}
           </div>
         )}
+
+      {/* Selbstlernende KI: Als Regel merken */}
+      <div className="mb-3 rounded-xl border border-[#262E42] bg-[#0E121B] p-2.5 text-xs">
+        <label className="flex cursor-pointer items-center gap-2 text-slate-200">
+          <input
+            type="checkbox"
+            checked={rememberAsRule}
+            onChange={(e) => setRememberAsRule(e.target.checked)}
+            className="accent-[#EAB308]"
+          />
+          <span>Als Regel für künftige Belege merken (KI_Regeln)</span>
+        </label>
+        {rememberAsRule && (
+          <input
+            type="text"
+            value={ruleText}
+            onChange={(e) => setRuleText(e.target.value)}
+            placeholder={`z.B. Belege wie „${titel}“ immer als ${typ} für ${wohnungId} buchen`}
+            className="mt-2 w-full rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-[11px] text-white focus:border-[#EAB308] focus:outline-none"
+          />
+        )}
+      </div>
 
       {/* Actions */}
       <div className="flex items-center justify-end gap-2">

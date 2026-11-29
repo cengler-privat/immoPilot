@@ -6,13 +6,19 @@ import {
   CloudUpload,
   Copy,
   Database,
+  ExternalLink,
+  FolderOpen,
   KeyRound,
   Loader2,
   RefreshCw,
   RotateCcw,
+  Server,
+  Sparkles,
+  Table2,
   Trash2,
   X,
 } from 'lucide-react';
+import appsScriptSource from '../../docs/google-apps-script.gs?raw';
 import { testAppsScriptConnection } from '../services/googleSync';
 import { useImmo } from '../store/useImmoStore';
 
@@ -23,6 +29,7 @@ interface SettingsModalProps {
 
 export function SettingsModal({ open, onClose }: SettingsModalProps) {
   const {
+    data,
     settings,
     updateSettings,
     syncNow,
@@ -31,6 +38,8 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     syncError,
     loadDemoData,
     resetToEmpty,
+    toggleKiRegel,
+    deleteKiRegel,
     showToast,
   } = useImmo();
 
@@ -61,6 +70,15 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
         : cleaned;
       const parsed = JSON.parse(jsonStr) as Record<string, unknown>;
       updateSettings({
+        workerUrl: typeof parsed.workerUrl === 'string' ? parsed.workerUrl : settings.workerUrl,
+        workerAccessToken:
+          typeof parsed.workerAccessToken === 'string'
+            ? parsed.workerAccessToken
+            : settings.workerAccessToken,
+        useWorkerProxyForSheets:
+          typeof parsed.useWorkerProxyForSheets === 'boolean'
+            ? parsed.useWorkerProxyForSheets
+            : settings.useWorkerProxyForSheets,
         geminiApiKey: typeof parsed.geminiApiKey === 'string' ? parsed.geminiApiKey : settings.geminiApiKey,
         googleAppsScriptUrl:
           typeof parsed.googleAppsScriptUrl === 'string'
@@ -76,6 +94,10 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
           typeof parsed.googlePickerApiKey === 'string'
             ? parsed.googlePickerApiKey
             : settings.googlePickerApiKey,
+        spreadsheetUrl:
+          typeof parsed.spreadsheetUrl === 'string' ? parsed.spreadsheetUrl : settings.spreadsheetUrl,
+        driveFolderUrl:
+          typeof parsed.driveFolderUrl === 'string' ? parsed.driveFolderUrl : settings.driveFolderUrl,
         vermieterName:
           typeof parsed.vermieterName === 'string' ? parsed.vermieterName : settings.vermieterName,
         vermieterAdresse:
@@ -98,8 +120,19 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     setTestResult(null);
     const res = await testAppsScriptConnection(
       settings.googleAppsScriptUrl,
-      settings.googleSyncSecret
+      settings.googleSyncSecret,
+      {
+        workerUrl: settings.workerUrl,
+        workerAccessToken: settings.workerAccessToken,
+        useWorkerProxyForSheets: settings.useWorkerProxyForSheets,
+      }
     );
+    if (res.ok && (res.spreadsheetUrl || res.driveFolderUrl)) {
+      updateSettings({
+        spreadsheetUrl: res.spreadsheetUrl || settings.spreadsheetUrl,
+        driveFolderUrl: res.driveFolderUrl || settings.driveFolderUrl,
+      });
+    }
     setTestResult(res);
     setTesting(false);
   };
@@ -130,6 +163,46 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
 
         {/* Body */}
         <div className="flex-1 space-y-5 overflow-y-auto p-4 text-xs">
+          {/* Cloudflare Worker KI-Proxy */}
+          <section className="space-y-2.5 rounded-xl border border-[#EAB308]/35 bg-[#0E121B] p-3.5">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-1.5 font-semibold text-white">
+                <Server className="h-3.5 w-3.5 text-[#FACC15]" />
+                Cloudflare Worker KI-Proxy (empfohlen)
+              </span>
+              <span className="text-[10px] text-slate-400">
+                {settings.workerUrl ? 'Aktiv' : 'Optional'}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <input
+                type="url"
+                value={settings.workerUrl}
+                onChange={(e) => updateSettings({ workerUrl: e.target.value })}
+                placeholder="https://immopilot-api.englers.win"
+                className="rounded-xl border border-[#262E42] bg-[#141925] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#EAB308] focus:outline-none"
+              />
+              <input
+                type="password"
+                value={settings.workerAccessToken}
+                onChange={(e) => updateSettings({ workerAccessToken: e.target.value })}
+                placeholder="Zugangs-Token (APP_ACCESS_TOKENS)"
+                className="rounded-xl border border-[#262E42] bg-[#141925] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#EAB308] focus:outline-none"
+              />
+            </div>
+            {settings.workerUrl.trim() && (
+              <label className="flex items-center gap-2 text-[11px] text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={settings.useWorkerProxyForSheets}
+                  onChange={(e) => updateSettings({ useWorkerProxyForSheets: e.target.checked })}
+                  className="accent-[#EAB308]"
+                />
+                Google Sheets/Drive Uploads über Worker-Relay (/api/proxy-sheets) leiten
+              </label>
+            )}
+          </section>
+
           {/* Google Sheets & Drive via Apps Script */}
           <section className="space-y-2.5 rounded-xl border border-[#262E42] bg-[#0E121B] p-3.5">
             <div className="flex items-center justify-between">
@@ -201,7 +274,87 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                 {syncError}
               </div>
             )}
+
+            {/* 1-Klick-Kontroll-Links & Apps Script Onboarding */}
+            <div className="flex flex-wrap gap-2 border-t border-[#262E42] pt-2.5">
+              {settings.spreadsheetUrl && (
+                <a
+                  href={settings.spreadsheetUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20"
+                >
+                  <Table2 className="h-3.5 w-3.5" />
+                  Google Sheet öffnen
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+              {settings.driveFolderUrl && (
+                <a
+                  href={settings.driveFolderUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#EAB308]/35 bg-[#EAB308]/10 px-2.5 py-1.5 text-[11px] font-medium text-[#FACC15] hover:bg-[#EAB308]/20"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  Drive-Archiv öffnen
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(appsScriptSource);
+                    showToast('Apps-Script-Code (Code.gs) kopiert', 'emerald');
+                  } catch {
+                    showToast('Kopieren fehlgeschlagen', 'red');
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-[#EAB308]/50"
+              >
+                <Copy className="h-3.5 w-3.5 text-[#EAB308]" />
+                Apps-Script-Code kopieren
+              </button>
+            </div>
           </section>
+
+          {/* Selbstlernende KI-Regeln (KI_Regeln) */}
+          {(data.ki_regeln || []).length > 0 && (
+            <section className="space-y-2 rounded-xl border border-[#262E42] bg-[#0E121B] p-3.5">
+              <div className="flex items-center gap-1.5 font-semibold text-white">
+                <Sparkles className="h-3.5 w-3.5 text-[#FACC15]" />
+                Gespeicherte KI-Regeln ({(data.ki_regeln || []).length})
+              </div>
+              <div className="space-y-1.5">
+                {(data.ki_regeln || []).map((r) => (
+                  <div
+                    key={r.regel_id}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-[11px]"
+                  >
+                    <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={r.aktiv}
+                        onChange={() => toggleKiRegel(r.regel_id)}
+                        className="accent-[#EAB308]"
+                      />
+                      <span className={r.aktiv ? 'text-slate-200' : 'text-slate-500 line-through'}>
+                        {r.regel_text}
+                      </span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => deleteKiRegel(r.regel_id)}
+                      className="text-slate-500 hover:text-red-400"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
           {/* Gemini & Google Picker API Keys */}
           <section className="space-y-3 rounded-xl border border-[#262E42] bg-[#0E121B] p-3.5">

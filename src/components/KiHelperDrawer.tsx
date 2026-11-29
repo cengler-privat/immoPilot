@@ -31,7 +31,7 @@ export function KiHelperDrawer() {
     setInput('');
     setLoading(true);
     try {
-      const answer = await askKiHelper(trimmed, nextHistory, data, settings.geminiApiKey);
+      const answer = await askKiHelper(trimmed, nextHistory, data, settings);
       setMessages((prev) => [...prev, { role: 'assistant', text: answer }]);
       setTimeout(() => endRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
     } catch (err) {

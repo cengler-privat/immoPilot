@@ -1,4 +1,6 @@
 import type {
+  AppSettings,
+  BankAbgleichResult,
   DocumentAnalysisResult,
   DokumentTyp,
   EmailEingang,
@@ -7,6 +9,28 @@ import type {
   UploadedSourceFile,
 } from '../types/immo';
 import { formatEur, todayIso } from '../utils/format';
+
+export type AiClientConfig = Pick<AppSettings, 'workerUrl' | 'workerAccessToken' | 'geminiApiKey'>;
+
+function hasAiBackend(cfg: AiClientConfig | string): boolean {
+  if (typeof cfg === 'string') return Boolean(cfg.trim());
+  return Boolean(cfg.workerUrl?.trim() || cfg.geminiApiKey?.trim());
+}
+
+function normalizeAiConfig(cfg: AiClientConfig | string): AiClientConfig {
+  if (typeof cfg === 'string') {
+    return { workerUrl: '', workerAccessToken: '', geminiApiKey: cfg };
+  }
+  return cfg;
+}
+
+function formatActiveKiRegeln(state: ImmoDataState): string {
+  const active = (state.ki_regeln || []).filter((r) => r.aktiv && r.regel_text.trim());
+  if (active.length === 0) return '';
+  return `\n\nAKTIVE NUTZER-REGELN (KI_Regeln – strikt beachten!):\n${active
+    .map((r, i) => `${i + 1}. ${r.regel_text}`)
+    .join('\n')}`;
+}
 
 let cachedModels: string[] | null = null;
 let lastWorkingModel: string | null = null;
@@ -121,10 +145,41 @@ async function callGeminiWithModel(
 }
 
 async function callGemini(
-  apiKey: string,
+  aiConfigOrKey: AiClientConfig | string,
   parts: Array<Record<string, unknown>>,
   jsonMode = false
 ): Promise<string> {
+  const cfg = normalizeAiConfig(aiConfigOrKey);
+
+  // 1) Bevorzugt über Cloudflare Worker Proxy (/api/analyze), falls Worker-URL gesetzt
+  if (cfg.workerUrl?.trim()) {
+    const base = cfg.workerUrl.trim().replace(/\/+$/, '');
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort('Worker Timeout (35s)'), 35000);
+    try {
+      const res = await fetch(`${base}/api/analyze`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(cfg.workerAccessToken?.trim()
+            ? { 'X-Access-Token': cfg.workerAccessToken.trim() }
+            : {}),
+        },
+        body: JSON.stringify({ parts, jsonMode }),
+        signal: controller.signal,
+      });
+      const json = (await res.json()) as { ok?: boolean; text?: string; error?: string };
+      if (!res.ok || !json.ok || !json.text) {
+        throw new Error(json.error || `Worker HTTP ${res.status}`);
+      }
+      return json.text;
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
+  // 2) Fallback: Direkter Gemini API Aufruf (lokaler Testmodus)
+  const apiKey = cfg.geminiApiKey;
   const hasMedia = parts.some((p) => 'inline_data' in p);
   const timeoutMs = hasMedia ? 20000 : 12000;
   const models = await discoverAvailableModels(apiKey);
@@ -401,15 +456,15 @@ function parseCommandOfflineFallback(input: string, state: ImmoDataState): KiInt
 export async function parseNaturalCommand(
   input: string,
   state: ImmoDataState,
-  geminiApiKey: string
+  aiConfig: AiClientConfig | string
 ): Promise<KiIntentResult> {
-  if (!geminiApiKey.trim()) {
+  if (!hasAiBackend(aiConfig)) {
     return parseCommandOfflineFallback(input, state);
   }
 
   const prompt = `Du bist der KI-Befehlsinterpreter von ImmoPilot (deutsche Immobilienverwaltung).
 Aktueller Datenbestand (JSON):
-${buildCompactContext(state)}
+${buildCompactContext(state)}${formatActiveKiRegeln(state)}
 
 Benutzerbefehl:
 "${input}"
@@ -432,7 +487,7 @@ Regeln für payload:
 - UPDATE_ZAEHLER: { zaehler_id?, zaehlernummer?, wohnung_id?, stand_ht?, stand_nt?, stand_gesamt?, ablesedatum }`;
 
   try {
-    const raw = await callGemini(geminiApiKey, [{ text: prompt }], true);
+    const raw = await callGemini(aiConfig, [{ text: prompt }], true);
     const parsed = JSON.parse(cleanJsonResponse(raw)) as KiIntentResult;
     return parsed;
   } catch {
@@ -440,19 +495,26 @@ Regeln für payload:
   }
 }
 
+export interface MeterReferenceFewShot {
+  base64: string;
+  mimeType: string;
+  referenceValue?: string;
+}
+
 /**
  * Analysiert hochgeladene Belege & Fotos (Kamera, Datei, Google Fotos, Google Drive)
- * via Gemini Vision + OCR. Bei Unklarheit wird needsConfirmation = true gesetzt,
+ * via Cloudflare Worker oder Gemini Vision + OCR. Bei Unklarheit wird needsConfirmation = true gesetzt,
  * damit die kompakte Zuordnungs-Karte (Human-in-the-Loop) geöffnet wird.
  */
 export async function analyzeUploadedDocument(
   file: UploadedSourceFile,
   state: ImmoDataState,
-  geminiApiKey: string,
-  hintType?: DokumentTyp
+  aiConfig: AiClientConfig | string,
+  hintType?: DokumentTyp,
+  meterReference?: MeterReferenceFewShot
 ): Promise<DocumentAnalysisResult> {
-  // Fallback ohne Gemini Key -> Öffnet immer sauber die Zuordnungs-Karte!
-  if (!geminiApiKey.trim()) {
+  // Fallback ohne KI-Backend -> Öffnet immer sauber die Zuordnungs-Karte!
+  if (!hasAiBackend(aiConfig)) {
     const lowerName = file.name.toLowerCase();
     let guessedType: DokumentTyp = hintType || 'SONSTIGES';
     if (!hintType) {
@@ -485,7 +547,7 @@ export async function analyzeUploadedDocument(
   const prompt = `Du bist die Dokumenten- & Foto-KI von ImmoPilot (deutsche Immobilienverwaltung).
 Analysiere das beigefügte Dokument/Foto gründlich.
 Aktueller Datenbestand:
-${buildCompactContext(state)}
+${buildCompactContext(state)}${formatActiveKiRegeln(state)}
 ${hintType ? `Hinweis des Nutzers zum vermuteten Typ: ${hintType}` : ''}
 
 WICHTIGE REGELN:
@@ -522,6 +584,19 @@ Antworte EXAKT als JSON:
     file.mimeType.startsWith('image/') || file.mimeType === 'application/pdf';
 
   const parts: Array<Record<string, unknown>> = [{ text: prompt }];
+  if (meterReference?.base64 && meterReference?.mimeType) {
+    parts.push({
+      text: `REFERENZBILD dieses Zählers (bekannter Referenzwert: ${
+        meterReference.referenceValue || 'siehe Bild'
+      }). Nutze dieses Bild als visuelle Vorlage zum Ablesen des neuen Fotos:`,
+    });
+    parts.push({
+      inline_data: {
+        mime_type: meterReference.mimeType,
+        data: meterReference.base64,
+      },
+    });
+  }
   if (supportedVisionMime && file.base64) {
     parts.push({
       inline_data: {
@@ -534,7 +609,7 @@ Antworte EXAKT als JSON:
   }
 
   try {
-    const raw = await callGemini(geminiApiKey, parts, true);
+    const raw = await callGemini(aiConfig, parts, true);
     const parsed = JSON.parse(cleanJsonResponse(raw)) as Partial<DocumentAnalysisResult>;
     const confidence = typeof parsed.confidence === 'number' ? parsed.confidence : 0.6;
     const wohnungId = parsed.wohnung_id || undefined;
@@ -590,11 +665,11 @@ export interface EmailKiAnalysis {
 export async function analyzeEmailEntry(
   mail: EmailEingang,
   state: ImmoDataState,
-  geminiApiKey: string
+  aiConfig: AiClientConfig | string
 ): Promise<EmailKiAnalysis> {
   const defaultObj = mail.kanal === 'AHORNWEG' ? 'EIGENHEIM' : 'HAUS';
 
-  if (!geminiApiKey.trim()) {
+  if (!hasAiBackend(aiConfig)) {
     const combined = `${mail.betreff} ${mail.text_auszug} ${mail.absender}`;
     const guessedObj =
       mail.kanal === 'AHORNWEG' ? 'EIGENHEIM' : matchWohnungId(combined, state) || 'HAUS';
@@ -656,7 +731,7 @@ Antworte EXAKT als JSON:
 }`;
 
   try {
-    const raw = await callGemini(geminiApiKey, [{ text: prompt }], true);
+    const raw = await callGemini(aiConfig, [{ text: prompt }], true);
     const parsed = JSON.parse(cleanJsonResponse(raw)) as Partial<EmailKiAnalysis>;
     let validIntent =
       parsed.intent && parsed.intent.understood && parsed.intent.action && parsed.intent.action !== 'UNKNOWN'
@@ -682,6 +757,115 @@ Antworte EXAKT als JSON:
   }
 }
 
+/**
+ * Kontoauszugs-Abgleich-Light: Analysiert hochgeladene Bank-CSV oder Kontoauszug-PDF
+ * und gleicht Mieteingänge (Soll/Ist), Hausgeld und Handwerkerzahlungen ab.
+ */
+export async function analyzeBankStatement(
+  file: UploadedSourceFile,
+  state: ImmoDataState,
+  aiConfig: AiClientConfig | string
+): Promise<BankAbgleichResult> {
+  const isCsv =
+    file.mimeType.includes('csv') ||
+    file.mimeType.startsWith('text/') ||
+    /\.csv$/i.test(file.name);
+
+  let csvPreview = '';
+  if (isCsv && file.base64) {
+    try {
+      csvPreview = atob(file.base64).slice(0, 12000);
+    } catch {
+      csvPreview = '';
+    }
+  }
+
+  // Offline-Fallback für CSV
+  if (!hasAiBackend(aiConfig)) {
+    const buchungen: BankAbgleichResult['buchungen'] = [];
+    if (csvPreview) {
+      const lines = csvPreview.split(/\r?\n/).filter((l) => l.trim()).slice(1, 25);
+      lines.forEach((line, idx) => {
+        const cols = line.split(/[;,]/).map((c) => c.replace(/^"|"$/g, '').trim());
+        const amountCol = cols.find((c) => /^-?\d+[.,]\d{2}$/.test(c.replace(/\./g, '').replace(',', '.')));
+        const betrag = amountCol ? Number(amountCol.replace(/\./g, '').replace(',', '.')) : 0;
+        const lower = line.toLowerCase();
+        const matchedMieter = state.mieter.find((m) =>
+          m.name.toLowerCase().split(/\s+/).some((t) => t.length > 3 && lower.includes(t))
+        );
+        const soll = matchedMieter
+          ? matchedMieter.kaltmiete_monat + matchedMieter.nk_vorauszahlung_monat
+          : undefined;
+        buchungen.push({
+          id: `bk-${idx}`,
+          datum: cols[0] || todayIso(),
+          gegenpartei: cols[1] || matchedMieter?.name || 'Buchung',
+          verwendungszweck: cols.slice(2, 4).join(' ') || line.slice(0, 80),
+          betrag,
+          typ: matchedMieter
+            ? 'MIETEINGANG'
+            : /hausgeld|weg|verwaltung/i.test(lower)
+            ? 'HAUSGELD'
+            : betrag < 0
+            ? 'HANDWERKER'
+            : 'SONSTIGES',
+          wohnung_id: matchedMieter?.wohnung_id || 'HAUS',
+          mieter_id: matchedMieter?.mieter_id,
+          soll_betrag: soll,
+          status:
+            soll !== undefined
+              ? Math.abs(betrag - soll) < 1
+                ? 'MATCH'
+                : 'ABWEICHUNG'
+              : 'OFFEN',
+        });
+      });
+    }
+    return { dateiname: file.name, buchungen };
+  }
+
+  const prompt = `Du bist die Kontoauszugs-KI von ImmoPilot.
+Aktueller Bestand (Soll-Mieten = kaltmiete + nk):
+${buildCompactContext(state)}${formatActiveKiRegeln(state)}
+
+Extrahiere relevante Immobilien-Buchungen (Mieteingänge, Hausgeld/WEG, Handwerker/Versicherungen) und vergleiche Mieteingänge mit dem Soll-Betrag (Kaltmiete + NK-Vorauszahlung).
+Antworte EXAKT als JSON:
+{
+  "zeitraum": "z.B. November 2026",
+  "buchungen": [
+    {
+      "datum": "YYYY-MM-DD",
+      "gegenpartei": "Name",
+      "verwendungszweck": "Kurztext",
+      "betrag": 875.00,
+      "typ": "MIETEINGANG" | "HAUSGELD" | "HANDWERKER" | "SONSTIGES",
+      "wohnung_id": "wohnung_id oder HAUS",
+      "mieter_id": "mieter_id oder null",
+      "soll_betrag": 875.00,
+      "status": "MATCH" | "ABWEICHUNG" | "OFFEN"
+    }
+  ]
+}`;
+
+  const parts: Array<Record<string, unknown>> = [{ text: prompt }];
+  if (csvPreview) {
+    parts.push({ text: `CSV-Auszug (${file.name}):\n${csvPreview}` });
+  } else if (file.base64 && (file.mimeType === 'application/pdf' || file.mimeType.startsWith('image/'))) {
+    parts.push({ inline_data: { mime_type: file.mimeType, data: file.base64 } });
+  }
+
+  const raw = await callGemini(aiConfig, parts, true);
+  const parsed = JSON.parse(cleanJsonResponse(raw)) as Partial<BankAbgleichResult>;
+  return {
+    dateiname: file.name,
+    zeitraum: parsed.zeitraum,
+    buchungen: (parsed.buchungen || []).map((b, i) => ({
+      ...b,
+      id: b.id || `bk-${Date.now()}-${i}`,
+    })),
+  };
+}
+
 export interface HelperMessage {
   role: 'user' | 'assistant';
   text: string;
@@ -695,9 +879,9 @@ export async function askKiHelper(
   question: string,
   history: HelperMessage[],
   state: ImmoDataState,
-  geminiApiKey: string
+  aiConfig: AiClientConfig | string
 ): Promise<string> {
-  if (!geminiApiKey.trim()) {
+  if (!hasAiBackend(aiConfig)) {
     const q = question.toLowerCase();
     if (/rücklage|ruecklage|anlage v|steuer/.test(q)) {
       const abzug = state.steuer_belege
@@ -782,7 +966,7 @@ ${liveSnapshot}`;
     .join('\n');
 
   return callGemini(
-    geminiApiKey,
+    aiConfig,
     [{ text: `${systemText}\n\n${conversationText ? `Verlauf:\n${conversationText}\n\n` : ''}Nutzer: ${question}` }],
     false
   );
