@@ -703,6 +703,11 @@ export async function analyzeUploadedDocument(
         ? 'WASSER'
         : 'STROM';
 
+    if (!hintType && guessedType === 'STROMZAEHLER') {
+      if (guessedKat === 'OELTANK') guessedType = 'OELSTAND';
+      else if (guessedKat === 'WASSER') guessedType = 'WASSERZAEHLER';
+    }
+
     return {
       typ: guessedType,
       confidence: 0.45,
@@ -710,10 +715,10 @@ export async function analyzeUploadedDocument(
       reason: 'Ohne Gemini API Key wird die Zuordnung manuell über die Zuordnungs-Karte bestätigt.',
       titel: file.name.replace(/\.[^.]+$/, ''),
       zusammenfassung: `Hochgeladene Datei (${file.name}) – bitte Belegtyp & Objektzuordnung prüfen.`,
-      belegdatum: todayIso(),
+      belegdatum: file.captureDate || todayIso(),
       wohnung_id: guessedKat === 'OELTANK' ? 'EIGENHEIM' : guessedWhg,
       abzugsfaehig: true,
-      ...(guessedType === 'STROMZAEHLER'
+      ...(guessedType === 'STROMZAEHLER' || guessedType === 'WASSERZAEHLER' || guessedType === 'OELSTAND'
         ? {
             zaehler_daten: {
               kategorie: guessedKat,
@@ -734,29 +739,30 @@ Analysiere das beigefügte Dokument/Foto gründlich.
 Aktueller Datenbestand:
 ${buildCompactContext(state)}${formatActiveKiRegeln(state)}
 ${hintType ? `Hinweis des Nutzers zum vermuteten Typ: ${hintType}` : ''}
+${file.captureDate ? `Aufnahmedatum des Fotos (EXIF/Dateiname): ${file.captureDate}` : ''}
 
 WICHTIGE REGELN:
-1. Klassifiziere typ in genau einen Wert: "HV_ABRECHNUNG", "MIETVERTRAG", "HANDWERKER", "STEUERBELEG", "STROMZAEHLER", "KORRESPONDENZ", "SONSTIGES".
-   HINWEIS: Verwende typ = "STROMZAEHLER" für ALLE Zähler- & Füllstandsfotos (Stromzähler, Wasserzähler UND Öltank-Füllstandsanzeige)!
+1. Klassifiziere typ in genau einen Wert: "HV_ABRECHNUNG", "MIETVERTRAG", "HANDWERKER", "STEUERBELEG", "STROMZAEHLER", "WASSERZAEHLER", "OELSTAND", "KORRESPONDENZ", "SONSTIGES".
 2. Ordne wohnung_id zu: Verwende eine vorhandene wohnung_id aus dem Bestand, "EIGENHEIM" (bei Eigenheim / Öltank / PV) ODER "HAUS" bei hausweiten Belegen (Wohngebäudeversicherung, Dach, Treppenhaus, WEG-Rundschreiben, Gesamt-Grundsteuer). Wenn unklar, lasse wohnung_id weg und setze needsConfirmation: true.
-3. Bei "HV_ABRECHNUNG" (Hausverwaltungs-Wohngeldabrechnung):
+3. Belegdatum ("YYYY-MM-DD", 4-stellige Jahreszahl ab 2000): Bei Fotos ohne aufgedrucktes Rechnungsdatum (insbesondere Zählerfotos & Ölstand) verwende EXAKT das Aufnahmedatum${file.captureDate ? ` (${file.captureDate})` : ''}.
+4. Bei "HV_ABRECHNUNG" (Hausverwaltungs-Wohngeldabrechnung):
    - Extrahiere alle Kostenpositionen in nk_daten.positionen und trenne STRIKT umlagefaehig=true (BetrKV: Heizung, Müll, Reinigung, Versicherung, Allgemeinstrom, Grundsteuer, Hauswart) vs. umlagefaehig=false (Instandhaltungsrücklage, Verwaltergebühr/Hausverwaltung, Bankspesen, Reparaturen).
    - Wasserverbrauch (z.B. Thermomess): erfasse wasser_m3 und wasser_betrag.
-4. Bei "STROMZAEHLER" (gilt für Stromzähler, Wasserzähler & Öltank):
-   - Stromzähler: kategorie="STROM", einheit="kWh", typ="DIGITAL_HT_NT" (OBIS 1.8.1/1.8.2) oder "DREHSTROM_ANALOG", zaehlernummer, stand_ht, stand_nt, stand_gesamt.
-   - Wasserzähler (m³): kategorie="WASSER", einheit="m³", typ="WASSERZAEHLER", zaehlernummer, stand_gesamt (schwarze Vorkomma-Ziffern + ggf. rote Nachkommastellen als Dezimalzahl in m³).
-   - Öltank-Anzeige / Füllstandsmesser (mechanische Skala 0 bis ${oelSkalaMax} für ${oelCap} L Öltank): kategorie="OELTANK", einheit="L", wohnung_id="EIGENHEIM", lies den exakten Zeiger-/Skalenwert zwischen 0 und ${oelSkalaMax} in skala_wert ab und berechne stand_gesamt = Math.round((skala_wert / ${oelSkalaMax}) * ${oelCap}) in Litern (oder falls direkt Liter ablesbar sind, gib diese in stand_gesamt an).
-5. Setze needsConfirmation = true, wenn confidence < 0.85 ODER wenn typ, wohnung_id, mieter_id oder kontakt_id nicht eindeutig erkennbar ist.
+5. Bei Zähler- & Füllstandsfotos:
+   - Stromzähler -> typ="STROMZAEHLER", zaehler_daten: kategorie="STROM", einheit="kWh", typ="DIGITAL_HT_NT" (OBIS 1.8.1/1.8.2) oder "DREHSTROM_ANALOG", zaehlernummer, stand_ht, stand_nt, stand_gesamt.
+   - Wasserzähler (m³) -> typ="WASSERZAEHLER", zaehler_daten: kategorie="WASSER", einheit="m³", typ="WASSERZAEHLER", zaehlernummer, stand_gesamt (schwarze Vorkomma-Ziffern + ggf. rote Nachkommastellen als Dezimalzahl in m³).
+   - Öltank-Anzeige / Füllstandsmesser (mechanische Skala 0 bis ${oelSkalaMax} für ${oelCap} L Öltank) -> typ="OELSTAND", wohnung_id="EIGENHEIM", zaehler_daten: kategorie="OELTANK", einheit="L", lies den exakten Zeiger-/Skalenwert zwischen 0 und ${oelSkalaMax} in skala_wert ab und berechne stand_gesamt = Math.round((skala_wert / ${oelSkalaMax}) * ${oelCap}) in Litern.
+6. Setze needsConfirmation = true, wenn confidence < 0.85 ODER wenn typ, wohnung_id, mieter_id oder kontakt_id nicht eindeutig erkennbar ist.
 
 Antworte EXAKT als JSON:
 {
-  "typ": "HV_ABRECHNUNG" | "MIETVERTRAG" | "HANDWERKER" | "STEUERBELEG" | "STROMZAEHLER" | "KORRESPONDENZ" | "SONSTIGES",
+  "typ": "HV_ABRECHNUNG" | "MIETVERTRAG" | "HANDWERKER" | "STEUERBELEG" | "STROMZAEHLER" | "WASSERZAEHLER" | "OELSTAND" | "KORRESPONDENZ" | "SONSTIGES",
   "confidence": 0.0,
   "needsConfirmation": true,
   "reason": "Kurzer Grund falls Rückfrage nötig",
   "titel": "Kurzer sprechender Titel",
   "zusammenfassung": "1-2 prägnante Sätze zum Inhalt",
-  "belegdatum": "YYYY-MM-DD",
+  "belegdatum": "${file.captureDate || 'YYYY-MM-DD'}",
   "betrag": 0,
   "wohnung_id": "HAUS oder EIGENHEIM oder wohnung_id oder null",
   "mieter_id": "mieter_id oder null",
@@ -813,15 +819,29 @@ Antworte EXAKT als JSON:
     const needsConfirmation =
       Boolean(parsed.needsConfirmation) || confidence < 0.85 || !wohnungId || !parsed.typ;
 
+    const resolvedTyp: DokumentTyp = (parsed.typ as DokumentTyp) || hintType || 'SONSTIGES';
+    const isMeterPhoto =
+      resolvedTyp === 'STROMZAEHLER' ||
+      resolvedTyp === 'WASSERZAEHLER' ||
+      resolvedTyp === 'OELSTAND';
+    const validParsedDate =
+      typeof parsed.belegdatum === 'string' && /^20\d{2}-\d{2}-\d{2}$/.test(parsed.belegdatum)
+        ? parsed.belegdatum
+        : undefined;
+    // Bei Zähler-/Ölstand-Fotos hat das Aufnahmedatum (EXIF/Dateiname) immer Vorrang!
+    const finalBelegdatum = isMeterPhoto
+      ? file.captureDate || validParsedDate || todayIso()
+      : validParsedDate || file.captureDate || todayIso();
+
     const finalResult: DocumentAnalysisResult = {
-      typ: (parsed.typ as DokumentTyp) || hintType || 'SONSTIGES',
+      typ: resolvedTyp,
       confidence,
       needsConfirmation,
       reason: parsed.reason || (needsConfirmation ? 'Bitte Zuordnung kurz prüfen & bestätigen.' : undefined),
       titel: parsed.titel || file.name,
       zusammenfassung: parsed.zusammenfassung || `Analysierter Beleg: ${file.name}`,
-      belegdatum: parsed.belegdatum || todayIso(),
-      betrag: typeof parsed.betrag === 'number' ? parsed.betrag : undefined,
+      belegdatum: finalBelegdatum,
+      betrag: typeof parsed.betrag === 'number' && parsed.betrag > 0 ? parsed.betrag : undefined,
       wohnung_id: wohnungId,
       mieter_id: parsed.mieter_id || undefined,
       kontakt_id: parsed.kontakt_id || undefined,
@@ -853,7 +873,7 @@ Antworte EXAKT als JSON:
       reason: `KI-Analyse fehlgeschlagen (${err instanceof Error ? err.message : 'Fehler'}) – bitte manuell zuordnen.`,
       titel: file.name.replace(/\.[^.]+$/, ''),
       zusammenfassung: `Datei ${file.name} bereit zur manuellen Zuordnung.`,
-      belegdatum: todayIso(),
+      belegdatum: file.captureDate || todayIso(),
       abzugsfaehig: true,
     };
   }

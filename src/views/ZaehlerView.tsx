@@ -105,6 +105,7 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
   const [subTab, setSubTab] = useState<'EIGENHEIM' | 'EH_STEUER' | 'VERMIETUNG'>('EIGENHEIM');
   const [akteTarget, setAkteTarget] = useState<string | null>(null);
   const [showPinMap, setShowPinMap] = useState<Record<string, boolean>>({});
+  const [cardViewMode, setCardViewMode] = useState<Record<string, 'AKTUELL' | 'LISTE'>>({});
   const [showOldMeters, setShowOldMeters] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [plausibilityWarning, setPlausibilityWarning] = useState<string | null>(null);
@@ -740,70 +741,166 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
                       </div>
                     </div>
 
-                    {/* Hauptwert + ggf. Öltank-Füllstandsbalken oder 2.8.0 Einspeisung */}
-                    <div className="mt-3.5 rounded-xl border border-[#262E42] bg-[#0E121B] p-3">
-                      <div className="flex flex-wrap items-baseline justify-between gap-2">
-                        <div className="flex items-baseline gap-2.5">
-                          <span className="tabular-nums text-2xl font-bold text-white">
-                            {z.aktueller_stand.toLocaleString('de-DE')} {z.einheit}
-                          </span>
+                    {/* Umschalter Aktuell <-> Liste direkt in der Kachel */}
+                    <div className="mt-3 flex items-center justify-between gap-2">
+                      <div className="inline-flex rounded-lg border border-[#262E42] bg-[#0E121B] p-0.5 text-[10px]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCardViewMode((prev) => ({ ...prev, [z.id]: 'AKTUELL' }))
+                          }
+                          className={`rounded-md px-2 py-0.5 font-medium transition ${
+                            (cardViewMode[z.id] || 'AKTUELL') === 'AKTUELL'
+                              ? 'bg-[#EAB308] text-[#090B10]'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          Aktuell
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCardViewMode((prev) => ({ ...prev, [z.id]: 'LISTE' }))
+                          }
+                          className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
+                            cardViewMode[z.id] === 'LISTE'
+                              ? 'bg-[#EAB308] text-[#090B10]'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          <History className="h-2.5 w-2.5" />
+                          Liste ({z.historie.length})
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Hauptwert ODER Zählerstands-Liste */}
+                    {cardViewMode[z.id] === 'LISTE' ? (
+                      <div className="mt-2.5 max-h-52 space-y-1.5 overflow-y-auto rounded-xl border border-[#262E42] bg-[#0E121B] p-2.5 text-xs">
+                        {z.historie.length === 0 ? (
+                          <div className="py-3 text-center text-[11px] text-slate-500">
+                            Noch keine historischen Ablesungen erfasst.
+                          </div>
+                        ) : (
+                          (() => {
+                            const sortedAsc = [...z.historie].sort((a, b) =>
+                              a.datum.localeCompare(b.datum)
+                            );
+                            const rows = sortedAsc.map((h, idx) => {
+                              const prevVal = idx > 0 ? sortedAsc[idx - 1].wert : undefined;
+                              const diff = prevVal !== undefined ? h.wert - prevVal : undefined;
+                              return { h, diff };
+                            });
+                            return rows.reverse().map(({ h, diff }, idx) => (
+                              <div
+                                key={`${h.datum}-${h.wert}-${idx}`}
+                                className="flex items-center justify-between gap-2 rounded-lg border border-[#262E42]/70 bg-[#141925] px-2.5 py-1.5 text-[11px]"
+                              >
+                                <div className="min-w-0">
+                                  <div className="tabular-nums font-medium text-slate-200">
+                                    {formatDateDe(h.datum)}
+                                  </div>
+                                  {h.notiz && (
+                                    <div className="truncate text-[10px] text-slate-400">
+                                      {h.notiz}
+                                    </div>
+                                  )}
+                                </div>
+                                <div className="tabular-nums shrink-0 text-right">
+                                  <div className="font-semibold text-white">
+                                    {h.wert.toLocaleString('de-DE')} {z.einheit}
+                                    {isOel && (
+                                      <span className="ml-1 text-[10px] text-[#FACC15]">
+                                        ({Math.round((h.wert / cap) * (z.skala_max_cm || 170))} cm)
+                                      </span>
+                                    )}
+                                  </div>
+                                  {h.wert_neben !== undefined && (
+                                    <div className="text-[10px] text-emerald-400">
+                                      2.8.0: {h.wert_neben.toLocaleString('de-DE')} {z.einheit}
+                                    </div>
+                                  )}
+                                  {diff !== undefined && diff !== 0 && (
+                                    <div
+                                      className={`text-[10px] ${
+                                        diff > 0 ? 'text-emerald-400' : 'text-amber-300'
+                                      }`}
+                                    >
+                                      {diff > 0 ? '+' : ''}
+                                      {diff.toLocaleString('de-DE')} {z.einheit}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            ));
+                          })()
+                        )}
+                      </div>
+                    ) : (
+                      <div className="mt-2.5 rounded-xl border border-[#262E42] bg-[#0E121B] p-3">
+                        <div className="flex flex-wrap items-baseline justify-between gap-2">
+                          <div className="flex items-baseline gap-2.5">
+                            <span className="tabular-nums text-2xl font-bold text-white">
+                              {z.aktueller_stand.toLocaleString('de-DE')} {z.einheit}
+                            </span>
+                            {isOel && (
+                              <span className="tabular-nums rounded-lg border border-[#EAB308]/30 bg-[#EAB308]/10 px-2 py-0.5 text-sm font-semibold text-[#FACC15]">
+                                {(
+                                  z.aktueller_skala_cm ??
+                                  Math.round((z.aktueller_stand / cap) * (z.skala_max_cm || 170))
+                                ).toLocaleString('de-DE')}{' '}
+                                cm
+                              </span>
+                            )}
+                          </div>
                           {isOel && (
-                            <span className="tabular-nums rounded-lg border border-[#EAB308]/30 bg-[#EAB308]/10 px-2 py-0.5 text-sm font-semibold text-[#FACC15]">
-                              {(
-                                z.aktueller_skala_cm ??
-                                Math.round((z.aktueller_stand / cap) * (z.skala_max_cm || 170))
-                              ).toLocaleString('de-DE')}{' '}
-                              cm
+                            <span
+                              className={`tabular-nums text-xs font-semibold ${
+                                oelPct <= 20 ? 'text-red-400' : 'text-[#FACC15]'
+                              }`}
+                            >
+                              {oelPct} % von {cap.toLocaleString('de-DE')} L
                             </span>
                           )}
                         </div>
+
                         {isOel && (
-                          <span
-                            className={`tabular-nums text-xs font-semibold ${
-                              oelPct <= 20 ? 'text-red-400' : 'text-[#FACC15]'
-                            }`}
-                          >
-                            {oelPct} % von {cap.toLocaleString('de-DE')} L
-                          </span>
+                          <>
+                            <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-[#141925]">
+                              <div
+                                className={`h-full rounded-full transition-all ${
+                                  oelPct <= 20 ? 'bg-red-500' : 'bg-gradient-to-r from-[#EAB308] to-[#FACC15]'
+                                }`}
+                                style={{ width: `${oelPct}%` }}
+                              />
+                            </div>
+                            <div className="tabular-nums mt-2 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
+                              <span>
+                                Nutzbar: {Math.max(0, z.aktueller_stand - (z.reserve_bodensatz_liter || 0)).toLocaleString('de-DE')} L
+                                {z.reserve_bodensatz_liter ? ` (Reserve ${z.reserve_bodensatz_liter} L)` : ''}
+                              </span>
+                              <span>
+                                Skala:{' '}
+                                {z.aktueller_skala_cm ??
+                                  Math.round((z.aktueller_stand / cap) * (z.skala_max_cm || 170))}
+                                /{z.skala_max_cm || 170} cm · {(z.kalibrierpunkte || []).length} Stützpunkte
+                              </span>
+                            </div>
+                          </>
+                        )}
+
+                        {z.aktueller_nebenwert !== undefined && (
+                          <div className="mt-2 flex items-center justify-between border-t border-[#262E42] pt-2 text-xs">
+                            <span className="text-slate-400">
+                              {z.nebenwert_label || 'OBIS 2.8.0 (Einspeisung)'}
+                            </span>
+                            <span className="tabular-nums font-semibold text-emerald-400">
+                              {z.aktueller_nebenwert.toLocaleString('de-DE')} {z.einheit}
+                            </span>
+                          </div>
                         )}
                       </div>
-
-                      {isOel && (
-                        <>
-                          <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-[#141925]">
-                            <div
-                              className={`h-full rounded-full transition-all ${
-                                oelPct <= 20 ? 'bg-red-500' : 'bg-gradient-to-r from-[#EAB308] to-[#FACC15]'
-                              }`}
-                              style={{ width: `${oelPct}%` }}
-                            />
-                          </div>
-                          <div className="tabular-nums mt-2 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
-                            <span>
-                              Nutzbar: {Math.max(0, z.aktueller_stand - (z.reserve_bodensatz_liter || 0)).toLocaleString('de-DE')} L
-                              {z.reserve_bodensatz_liter ? ` (Reserve ${z.reserve_bodensatz_liter} L)` : ''}
-                            </span>
-                            <span>
-                              Skala:{' '}
-                              {z.aktueller_skala_cm ??
-                                Math.round((z.aktueller_stand / cap) * (z.skala_max_cm || 170))}
-                              /{z.skala_max_cm || 170} cm · {(z.kalibrierpunkte || []).length} Stützpunkte
-                            </span>
-                          </div>
-                        </>
-                      )}
-
-                      {z.aktueller_nebenwert !== undefined && (
-                        <div className="mt-2 flex items-center justify-between border-t border-[#262E42] pt-2 text-xs">
-                          <span className="text-slate-400">
-                            {z.nebenwert_label || 'OBIS 2.8.0 (Einspeisung)'}
-                          </span>
-                          <span className="tabular-nums font-semibold text-emerald-400">
-                            {z.aktueller_nebenwert.toLocaleString('de-DE')} {z.einheit}
-                          </span>
-                        </div>
-                      )}
-                    </div>
+                    )}
 
                     {/* Letzte Öl-Betankungen */}
                     {isOel && z.betankungen && z.betankungen.length > 0 && (
@@ -999,6 +1096,8 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
             {activeMeters.map((z) => {
               const pinVisible = Boolean(showPinMap[z.zaehler_id]);
               const isDigital = z.typ === 'DIGITAL_HT_NT';
+              const isWater = z.typ === 'WASSERZAEHLER' || z.einheit === 'm³';
+              const unit = isWater ? 'm³' : 'kWh';
 
               return (
                 <article
@@ -1008,7 +1107,11 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <div className="flex items-center gap-2">
-                        <Zap className="h-4 w-4 text-[#FACC15]" />
+                        {isWater ? (
+                          <Droplets className="h-4 w-4 text-sky-400" />
+                        ) : (
+                          <Zap className="h-4 w-4 text-[#FACC15]" />
+                        )}
                         <span className="tabular-nums text-sm font-semibold text-white">
                           {z.zaehlernummer}
                         </span>
@@ -1018,7 +1121,11 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
                           {getWohnungLabel(z.wohnung_id, data.wohnungen)}
                         </span>
                         <span className="rounded bg-[#0E121B] px-1.5 py-0.5">
-                          {isDigital ? 'Digital HT/NT' : 'Drehstrom Analog'}
+                          {isWater
+                            ? 'Wasserzähler (m³)'
+                            : isDigital
+                              ? 'Digital HT/NT'
+                              : 'Drehstrom Analog'}
                         </span>
                       </div>
                     </div>
@@ -1074,43 +1181,120 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
                     </div>
                   </div>
 
-                  <div className="mt-3.5 grid grid-cols-2 gap-2">
-                    {isDigital ? (
-                      <>
-                        <div className="rounded-xl border border-[#262E42] bg-[#0E121B] p-3">
-                          <div className="text-[10px] uppercase tracking-wider text-slate-400">
-                            OBIS 1.8.1 (HT)
-                          </div>
-                          <div className="tabular-nums mt-0.5 text-lg font-bold text-white">
-                            {z.letzter_stand_ht !== undefined
-                              ? `${z.letzter_stand_ht.toLocaleString('de-DE')} kWh`
-                              : '–'}
-                          </div>
-                        </div>
-                        <div className="rounded-xl border border-[#262E42] bg-[#0E121B] p-3">
-                          <div className="text-[10px] uppercase tracking-wider text-slate-400">
-                            OBIS 1.8.2 (NT)
-                          </div>
-                          <div className="tabular-nums mt-0.5 text-lg font-bold text-white">
-                            {z.letzter_stand_nt !== undefined
-                              ? `${z.letzter_stand_nt.toLocaleString('de-DE')} kWh`
-                              : '–'}
-                          </div>
-                        </div>
-                      </>
-                    ) : (
-                      <div className="col-span-2 rounded-xl border border-[#262E42] bg-[#0E121B] p-3">
-                        <div className="text-[10px] uppercase tracking-wider text-slate-400">
-                          Gesamtstand (Analog)
-                        </div>
-                        <div className="tabular-nums mt-0.5 text-lg font-bold text-white">
-                          {z.letzter_stand_gesamt !== undefined
-                            ? `${z.letzter_stand_gesamt.toLocaleString('de-DE')} kWh`
-                            : '–'}
-                        </div>
-                      </div>
-                    )}
+                  {/* Umschalter Aktuell <-> Liste */}
+                  <div className="mt-3 flex items-center justify-between gap-2">
+                    <div className="inline-flex rounded-lg border border-[#262E42] bg-[#0E121B] p-0.5 text-[10px]">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCardViewMode((prev) => ({ ...prev, [z.zaehler_id]: 'AKTUELL' }))
+                        }
+                        className={`rounded-md px-2 py-0.5 font-medium transition ${
+                          (cardViewMode[z.zaehler_id] || 'AKTUELL') === 'AKTUELL'
+                            ? 'bg-[#EAB308] text-[#090B10]'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        Aktuell
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCardViewMode((prev) => ({ ...prev, [z.zaehler_id]: 'LISTE' }))
+                        }
+                        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
+                          cardViewMode[z.zaehler_id] === 'LISTE'
+                            ? 'bg-[#EAB308] text-[#090B10]'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        <History className="h-2.5 w-2.5" />
+                        Liste ({z.historie.length})
+                      </button>
+                    </div>
                   </div>
+
+                  {cardViewMode[z.zaehler_id] === 'LISTE' ? (
+                    <div className="mt-2.5 max-h-52 space-y-1.5 overflow-y-auto rounded-xl border border-[#262E42] bg-[#0E121B] p-2.5 text-xs">
+                      {z.historie.length === 0 ? (
+                        <div className="py-3 text-center text-[11px] text-slate-500">
+                          Noch keine historischen Ablesungen erfasst.
+                        </div>
+                      ) : (
+                        [...z.historie]
+                          .sort((a, b) => b.datum.localeCompare(a.datum))
+                          .map((h, idx) => (
+                            <div
+                              key={`${h.datum}-${idx}`}
+                              className="flex items-center justify-between gap-2 rounded-lg border border-[#262E42]/70 bg-[#141925] px-2.5 py-1.5 text-[11px]"
+                            >
+                              <div className="min-w-0">
+                                <div className="tabular-nums font-medium text-slate-200">
+                                  {formatDateDe(h.datum)}
+                                </div>
+                                {h.notiz && (
+                                  <div className="truncate text-[10px] text-slate-400">
+                                    {h.notiz}
+                                  </div>
+                                )}
+                              </div>
+                              <div className="tabular-nums shrink-0 text-right font-semibold text-white">
+                                {h.stand_ht !== undefined || h.stand_nt !== undefined ? (
+                                  <div>
+                                    HT {h.stand_ht?.toLocaleString('de-DE') ?? '–'} / NT{' '}
+                                    {h.stand_nt?.toLocaleString('de-DE') ?? '–'} {unit}
+                                  </div>
+                                ) : (
+                                  <div>
+                                    {h.stand_gesamt !== undefined
+                                      ? `${h.stand_gesamt.toLocaleString('de-DE')} ${unit}`
+                                      : '–'}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          ))
+                      )}
+                    </div>
+                  ) : (
+                    <div className="mt-2.5 grid grid-cols-2 gap-2">
+                      {isDigital ? (
+                        <>
+                          <div className="rounded-xl border border-[#262E42] bg-[#0E121B] p-3">
+                            <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                              OBIS 1.8.1 (HT)
+                            </div>
+                            <div className="tabular-nums mt-0.5 text-lg font-bold text-white">
+                              {z.letzter_stand_ht !== undefined
+                                ? `${z.letzter_stand_ht.toLocaleString('de-DE')} ${unit}`
+                                : '–'}
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-[#262E42] bg-[#0E121B] p-3">
+                            <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                              OBIS 1.8.2 (NT)
+                            </div>
+                            <div className="tabular-nums mt-0.5 text-lg font-bold text-white">
+                              {z.letzter_stand_nt !== undefined
+                                ? `${z.letzter_stand_nt.toLocaleString('de-DE')} ${unit}`
+                                : '–'}
+                            </div>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="col-span-2 rounded-xl border border-[#262E42] bg-[#0E121B] p-3">
+                          <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                            {isWater ? 'Zählerstand (Wasser)' : 'Gesamtstand (Analog)'}
+                          </div>
+                          <div className="tabular-nums mt-0.5 text-lg font-bold text-white">
+                            {z.letzter_stand_gesamt !== undefined
+                              ? `${z.letzter_stand_gesamt.toLocaleString('de-DE')} ${unit}`
+                              : '–'}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
                     <div className="flex items-center gap-3">

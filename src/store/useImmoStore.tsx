@@ -928,9 +928,20 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
             }
 
             // Zähler- & Füllstandsfoto (Strom kWh, Wasser m³, Ölstand 0–170 -> Liter)
-            if (analysis.typ === 'STROMZAEHLER' && analysis.zaehler_daten) {
+            if (
+              (analysis.typ === 'STROMZAEHLER' ||
+                analysis.typ === 'WASSERZAEHLER' ||
+                analysis.typ === 'OELSTAND') &&
+              analysis.zaehler_daten
+            ) {
               const zd = analysis.zaehler_daten;
-              const kat = zd.kategorie || (zd.typ === 'WASSERZAEHLER' ? 'WASSER' : 'STROM');
+              const kat =
+                zd.kategorie ||
+                (analysis.typ === 'OELSTAND'
+                  ? 'OELTANK'
+                  : analysis.typ === 'WASSERZAEHLER' || zd.typ === 'WASSERZAEHLER'
+                    ? 'WASSER'
+                    : 'STROM');
               const ableseDatum = analysis.belegdatum || todayIso();
 
               if (kat === 'OELTANK') {

@@ -204,6 +204,62 @@ function blobToBase64(blob: Blob): Promise<{ base64: string; dataUrl: string }> 
   });
 }
 
+function isValidIsoDate(y: number, m: number, d: number): boolean {
+  return y >= 2000 && y <= 2099 && m >= 1 && m <= 12 && d >= 1 && d <= 31;
+}
+
+/**
+ * Ermittelt das Aufnahmedatum (YYYY-MM-DD) zuverlässig aus:
+ * 1) EXIF/Google-Photos createTime (ISO-String)
+ * 2) Dateinamen-Muster (PXL_20261129_..., IMG_20261129_..., IMG-20261129-WA..., 2026-11-29)
+ * 3) file.lastModified (lokaler Upload)
+ */
+export function extractCaptureDate(
+  filename?: string,
+  isoTimestamp?: string,
+  lastModifiedMs?: number
+): string | undefined {
+  if (isoTimestamp) {
+    const dt = new Date(isoTimestamp);
+    if (!Number.isNaN(dt.getTime()) && dt.getFullYear() >= 2000 && dt.getFullYear() <= 2099) {
+      const y = dt.getFullYear();
+      const m = String(dt.getMonth() + 1).padStart(2, '0');
+      const d = String(dt.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+  }
+  if (filename) {
+    const dashMatch = filename.match(/(20\d{2})[-_.](\d{2})[-_.](\d{2})/);
+    if (dashMatch) {
+      const y = Number(dashMatch[1]);
+      const m = Number(dashMatch[2]);
+      const d = Number(dashMatch[3]);
+      if (isValidIsoDate(y, m, d)) {
+        return `${dashMatch[1]}-${dashMatch[2]}-${dashMatch[3]}`;
+      }
+    }
+    const compactMatch = filename.match(/(?:^|[^0-9])(20\d{2})(\d{2})(\d{2})(?:[^0-9]|$)/);
+    if (compactMatch) {
+      const y = Number(compactMatch[1]);
+      const m = Number(compactMatch[2]);
+      const d = Number(compactMatch[3]);
+      if (isValidIsoDate(y, m, d)) {
+        return `${compactMatch[1]}-${compactMatch[2]}-${compactMatch[3]}`;
+      }
+    }
+  }
+  if (typeof lastModifiedMs === 'number' && lastModifiedMs > 0) {
+    const dt = new Date(lastModifiedMs);
+    if (!Number.isNaN(dt.getTime()) && dt.getFullYear() >= 2000 && dt.getFullYear() <= 2099) {
+      const y = dt.getFullYear();
+      const m = String(dt.getMonth() + 1).padStart(2, '0');
+      const d = String(dt.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+  }
+  return undefined;
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
@@ -301,6 +357,7 @@ async function pickFromGooglePhotosApi(clientId: string): Promise<UploadedSource
   const listData = (await listRes.json()) as {
     mediaItems?: Array<{
       id: string;
+      createTime?: string;
       mediaFile?: {
         baseUrl: string;
         mimeType?: string;
@@ -331,13 +388,15 @@ async function pickFromGooglePhotosApi(clientId: string): Promise<UploadedSource
     headers: { Authorization: `Bearer ${accessToken}` },
   }).catch(() => {});
 
+  const fileName = item.mediaFile.filename || `google-foto-${Date.now()}.jpg`;
   return {
-    name: item.mediaFile.filename || `google-foto-${Date.now()}.jpg`,
+    name: fileName,
     mimeType: blob.type || item.mediaFile.mimeType || 'image/jpeg',
     base64,
     dataUrl,
     size: blob.size,
     quelle: 'GOOGLE_FOTOS',
+    captureDate: extractCaptureDate(fileName, item.createTime),
   };
 }
 
@@ -436,6 +495,7 @@ export async function pickFileFromGoogle(
             size: blob.size,
             quelle: 'GOOGLE_DRIVE',
             driveUrl,
+            captureDate: extractCaptureDate(finalName),
           });
         } catch (err) {
           reject(err instanceof Error ? err : new Error(String(err)));
@@ -456,13 +516,15 @@ export function fileToUploadedSource(
     reader.onload = () => {
       const dataUrl = String(reader.result || '');
       const idx = dataUrl.indexOf(',');
+      const fileName = file.name || `upload-${Date.now()}`;
       resolve({
-        name: file.name || `upload-${Date.now()}`,
+        name: fileName,
         mimeType: file.type || 'application/octet-stream',
         base64: idx >= 0 ? dataUrl.slice(idx + 1) : dataUrl,
         dataUrl,
         size: file.size,
         quelle,
+        captureDate: extractCaptureDate(fileName, undefined, file.lastModified),
       });
     };
     reader.onerror = () => reject(new Error('Lokale Datei konnte nicht gelesen werden.'));

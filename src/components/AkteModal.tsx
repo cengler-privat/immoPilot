@@ -132,8 +132,22 @@ export function AkteModal({ wohnungId, onClose }: AkteModalProps) {
                         <div className="min-w-0">
                           <div className="truncate text-xs font-medium text-white">{doc.dateiname}</div>
                           <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
-                            <span className="rounded bg-[#141925] px-1.5 py-0.5 text-[10px] text-[#FACC15]">
-                              {doc.typ}
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                doc.typ === 'WASSERZAEHLER'
+                                  ? 'bg-sky-500/15 text-sky-300'
+                                  : doc.typ === 'OELSTAND'
+                                    ? 'bg-amber-500/15 text-amber-300'
+                                    : 'bg-[#141925] text-[#FACC15]'
+                              }`}
+                            >
+                              {doc.typ === 'STROMZAEHLER'
+                                ? 'Stromzähler'
+                                : doc.typ === 'WASSERZAEHLER'
+                                  ? 'Wasserzähler'
+                                  : doc.typ === 'OELSTAND'
+                                    ? 'Ölstand'
+                                    : doc.typ}
                             </span>
                             <span>{formatDateDe(doc.belegdatum)}</span>
                             {doc.betrag !== undefined && (

@@ -42,7 +42,19 @@ const DOC_TYPES: Array<{ id: DokumentTyp; label: string }> = [
   { id: 'SONSTIGES', label: 'Sonstiges' },
 ];
 
+function isMeterDocTyp(t: DokumentTyp): boolean {
+  return t === 'STROMZAEHLER' || t === 'WASSERZAEHLER' || t === 'OELSTAND';
+}
+
+function docTypForZaehlerKat(k: ZaehlerFotoKategorie): DokumentTyp {
+  if (k === 'WASSER') return 'WASSERZAEHLER';
+  if (k === 'OELTANK') return 'OELSTAND';
+  return 'STROMZAEHLER';
+}
+
 function guessInitialZaehlerKategorie(a: DocumentAnalysisResult): ZaehlerFotoKategorie {
+  if (a.typ === 'OELSTAND') return 'OELTANK';
+  if (a.typ === 'WASSERZAEHLER') return 'WASSER';
   if (a.zaehler_daten?.kategorie) return a.zaehler_daten.kategorie;
   const txt = `${a.titel} ${a.zusammenfassung} ${a.reason || ''}`.toLowerCase();
   if (/(öl|oel|tank|peilstab|füllstand|fuellstand)/i.test(txt)) return 'OELTANK';
@@ -166,7 +178,7 @@ export function ZuordnungsKarte({
   );
 
   const isUnknownMeter = useMemo(() => {
-    if (typ !== 'STROMZAEHLER' || zaehlerKategorie === 'OELTANK') return false;
+    if (!isMeterDocTyp(typ) || zaehlerKategorie === 'OELTANK') return false;
     const nr = zaehlerNr.replace(/\s+/g, '').toLowerCase();
     if (!nr) return true;
     return !activeMeters.some((z) => z.zaehlernummer.replace(/\s+/g, '').toLowerCase() === nr);
@@ -186,7 +198,7 @@ export function ZuordnungsKarte({
       let targetWhgId = wohnungId;
       let targetExchangeId: string | undefined;
 
-      if (typ === 'STROMZAEHLER' && isUnknownMeter) {
+      if (isMeterDocTyp(typ) && isUnknownMeter) {
         if (zaehlerMode === 'NEUE_WHG' && quickWhgLage.trim()) {
           const created = addWohnung({
             eigentuemer: quickWhgOwner,
@@ -230,8 +242,12 @@ export function ZuordnungsKarte({
               : undefined
           : parsedGesamt;
 
+      const effectiveTyp: DokumentTyp = isMeterDocTyp(typ)
+        ? docTypForZaehlerKat(zaehlerKategorie)
+        : typ;
+
       const updatedZaehlerDaten =
-        typ === 'STROMZAEHLER'
+        isMeterDocTyp(effectiveTyp)
           ? {
               ...initialAnalysis.zaehler_daten,
               kategorie: zaehlerKategorie,
@@ -258,7 +274,7 @@ export function ZuordnungsKarte({
       await onConfirm(
         {
           ...initialAnalysis,
-          typ,
+          typ: effectiveTyp,
           wohnung_id: targetWhgId,
           mieter_id: targetWhgId === 'HAUS' || targetWhgId === 'EIGENHEIM' ? undefined : mieterId || undefined,
           kontakt_id: kontaktId || undefined,
@@ -357,20 +373,26 @@ export function ZuordnungsKarte({
       <div className="mb-3">
         <div className="mb-1.5 text-[11px] font-medium text-slate-400">1. Belegtyp</div>
         <div className="flex flex-wrap gap-1.5">
-          {DOC_TYPES.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTyp(t.id)}
-              className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
-                typ === t.id
-                  ? 'bg-[#EAB308] text-[#090B10]'
-                  : 'border border-[#262E42] bg-[#0E121B] text-slate-300 hover:border-[#EAB308]/50'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
+          {DOC_TYPES.map((t) => {
+            const isSelected =
+              t.id === 'STROMZAEHLER' ? isMeterDocTyp(typ) : typ === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() =>
+                  setTyp(t.id === 'STROMZAEHLER' ? docTypForZaehlerKat(zaehlerKategorie) : t.id)
+                }
+                className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                  isSelected
+                    ? 'bg-[#EAB308] text-[#090B10]'
+                    : 'border border-[#262E42] bg-[#0E121B] text-slate-300 hover:border-[#EAB308]/50'
+                }`}
+              >
+                {t.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -662,14 +684,17 @@ export function ZuordnungsKarte({
       )}
 
       {/* Editierbare Zählerdaten (Strom kWh / Wasser m³ / Ölstand 0–170 → Liter) */}
-      {typ === 'STROMZAEHLER' && (
+      {isMeterDocTyp(typ) && (
         <div className="mb-3 space-y-2.5 rounded-xl border border-[#EAB308]/35 bg-[#0E121B] p-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold text-[#FACC15]">Zähler- &amp; Füllstandsdaten</span>
             <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
-                onClick={() => setZaehlerKategorie('STROM')}
+                onClick={() => {
+                  setZaehlerKategorie('STROM');
+                  setTyp('STROMZAEHLER');
+                }}
                 className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium ${
                   zaehlerKategorie === 'STROM'
                     ? 'bg-[#EAB308] text-[#090B10]'
@@ -680,7 +705,10 @@ export function ZuordnungsKarte({
               </button>
               <button
                 type="button"
-                onClick={() => setZaehlerKategorie('WASSER')}
+                onClick={() => {
+                  setZaehlerKategorie('WASSER');
+                  setTyp('WASSERZAEHLER');
+                }}
                 className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium ${
                   zaehlerKategorie === 'WASSER'
                     ? 'bg-sky-400 text-[#090B10]'
@@ -693,6 +721,7 @@ export function ZuordnungsKarte({
                 type="button"
                 onClick={() => {
                   setZaehlerKategorie('OELTANK');
+                  setTyp('OELSTAND');
                   if (wohnungId === 'HAUS') setWohnungId('EIGENHEIM');
                 }}
                 className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium ${

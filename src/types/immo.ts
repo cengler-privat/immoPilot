@@ -76,6 +76,8 @@ export type DokumentTyp =
   | 'HANDWERKER'
   | 'STEUERBELEG'
   | 'STROMZAEHLER'
+  | 'WASSERZAEHLER'
+  | 'OELSTAND'
   | 'KONTOAUSZUG'
   | 'KORRESPONDENZ'
   | 'SONSTIGES';
@@ -364,6 +366,7 @@ export interface UploadedSourceFile {
   size: number;
   quelle: UploadQuelle;
   driveUrl?: string;
+  captureDate?: string; // YYYY-MM-DD (EXIF / Google Photos createTime / Dateiname / lastModified)
 }
 
 export interface DocumentAnalysisResult {
