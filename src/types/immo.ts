@@ -1,4 +1,15 @@
-export type Eigentuemer = 'ICH' | 'MUTTER';
+export type Eigentuemer = string; // z.B. 'ICH', 'MUTTER' oder beliebige eigentuemer_id
+
+export interface EigentuemerProfil {
+  eigentuemer_id: string;
+  kuerzel: string; // Kurzname für Badges & Filter (z.B. 'ICH', 'MUTTER')
+  name: string;
+  email: string;
+  telefon: string;
+  mobile: string;
+  adresse: string;
+  iban: string;
+}
 
 export type ObjektTyp = 'MIETE' | 'EIGEN' | 'FERIEN';
 
@@ -325,6 +336,7 @@ export interface BankAbgleichResult {
 }
 
 export interface ImmoDataState {
+  eigentuemer: EigentuemerProfil[];
   wohnungen: Wohnung[];
   mieter: Mieter[];
   kontakte: Kontakt[];

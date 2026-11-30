@@ -1,8 +1,10 @@
+import { DEFAULT_EIGENTUEMER } from '../data/seedData';
 import type {
   Aktivitaet,
   Dokument,
   EigenheimSteuerBeleg,
   EigenheimZaehler,
+  EigentuemerProfil,
   EmailEingang,
   Frist,
   ImmoDataState,
@@ -127,6 +129,7 @@ async function callAppsScript(
 
 function serializeStateForSheets(state: ImmoDataState): Record<string, unknown[]> {
   return {
+    Eigentuemer: state.eigentuemer ?? DEFAULT_EIGENTUEMER,
     Wohnungen: state.wohnungen.map(({ titelbild_blob_id: _omit, ...rest }) => rest),
     Mieter: state.mieter,
     Kontakte: state.kontakte,
@@ -161,12 +164,26 @@ function serializeStateForSheets(state: ImmoDataState): Record<string, unknown[]
 }
 
 function deserializeSheetsToState(raw: Record<string, Array<Record<string, unknown>>>): ImmoDataState {
+  const rawEig: EigentuemerProfil[] = (raw.Eigentuemer ?? [])
+    .map((r) => ({
+      eigentuemer_id: String(r.eigentuemer_id ?? ''),
+      kuerzel: String(r.kuerzel || r.eigentuemer_id || ''),
+      name: String(r.name ?? ''),
+      email: String(r.email ?? ''),
+      telefon: String(r.telefon ?? ''),
+      mobile: String(r.mobile ?? ''),
+      adresse: String(r.adresse ?? ''),
+      iban: String(r.iban ?? ''),
+    }))
+    .filter((e) => e.eigentuemer_id);
+  const eigentuemer: EigentuemerProfil[] = rawEig.length > 0 ? rawEig : DEFAULT_EIGENTUEMER;
+
   const wohnungen: Wohnung[] = (raw.Wohnungen ?? []).map((r) => ({
     wohnung_id: String(r.wohnung_id ?? ''),
     objekt_typ: (['MIETE', 'EIGEN', 'FERIEN'].includes(String(r.objekt_typ))
       ? String(r.objekt_typ)
       : 'MIETE') as ObjektTyp,
-    eigentuemer: String(r.eigentuemer) === 'MUTTER' ? 'MUTTER' : 'ICH',
+    eigentuemer: String(r.eigentuemer || 'ICH'),
     strasse_hausnr: String(r.strasse_hausnr ?? ''),
     plz_ort: String(r.plz_ort ?? ''),
     wohnungs_nr: String(r.wohnungs_nr ?? ''),
@@ -278,7 +295,7 @@ function deserializeSheetsToState(raw: Record<string, Array<Record<string, unkno
   const steuer_belege: SteuerBeleg[] = (raw.Steuer_Belege ?? []).map((r) => ({
     beleg_id: String(r.beleg_id ?? ''),
     steuerjahr: toNum(r.steuerjahr, new Date().getFullYear()),
-    eigentuemer: String(r.eigentuemer) === 'MUTTER' ? 'MUTTER' : 'ICH',
+    eigentuemer: String(r.eigentuemer || 'ICH'),
     wohnung_id: String(r.wohnung_id || 'HAUS'),
     kategorie: String(r.kategorie ?? 'Sonstiges'),
     bezeichnung: String(r.bezeichnung ?? ''),
@@ -371,6 +388,7 @@ function deserializeSheetsToState(raw: Record<string, Array<Record<string, unkno
   }));
 
   return {
+    eigentuemer,
     wohnungen,
     mieter,
     kontakte,

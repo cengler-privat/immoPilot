@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { EMPTY_DATA_STATE, SEED_DATA_STATE } from '../data/seedData';
+import { DEFAULT_EIGENTUEMER, EMPTY_DATA_STATE, SEED_DATA_STATE } from '../data/seedData';
 import { parseNaturalCommand } from '../services/geminiService';
 import { fetchAllFromSheets, syncAllToSheets, triggerGmailSync, uploadFileToDrive } from '../services/googleSync';
 import { saveLocalBlob } from '../services/localBlobStore';
@@ -10,6 +10,7 @@ import type {
   Dokument,
   EigenheimSteuerBeleg,
   EigenheimZaehler,
+  EigentuemerProfil,
   EmailEingang,
   Frist,
   ImmoDataState,
@@ -37,6 +38,7 @@ type DataSnapshot = Omit<ImmoDataState, 'ki_protokoll'>;
 
 function extractSnapshot(state: ImmoDataState): DataSnapshot {
   return {
+    eigentuemer: state.eigentuemer ?? DEFAULT_EIGENTUEMER,
     wohnungen: state.wohnungen,
     mieter: state.mieter,
     kontakte: state.kontakte,
@@ -106,6 +108,10 @@ function loadInitialData(): ImmoDataState {
     if (!raw) return SEED_DATA_STATE;
     const parsed = JSON.parse(raw) as Partial<ImmoDataState>;
     return {
+      eigentuemer:
+        Array.isArray(parsed.eigentuemer) && parsed.eigentuemer.length > 0
+          ? parsed.eigentuemer
+          : DEFAULT_EIGENTUEMER,
       wohnungen: parsed.wohnungen ?? [],
       mieter: parsed.mieter ?? [],
       kontakte: parsed.kontakte ?? [],
@@ -157,6 +163,9 @@ interface ImmoContextValue {
   syncNow: () => Promise<void>;
   pullFromSheets: () => Promise<void>;
   // Audited CRUD actions
+  addEigentuemer: (e: Omit<EigentuemerProfil, 'eigentuemer_id'>) => EigentuemerProfil;
+  updateEigentuemer: (eigentuemerId: string, patch: Partial<EigentuemerProfil>) => void;
+  deleteEigentuemer: (eigentuemerId: string) => void;
   addWohnung: (w: Omit<Wohnung, 'wohnung_id'>, quelle?: ProtokollQuelle) => Wohnung;
   updateWohnung: (wohnungId: string, patch: Partial<Wohnung>) => void;
   deleteWohnung: (wohnungId: string) => void;
@@ -2801,6 +2810,83 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
     [commitMutation, showToast]
   );
 
+  const addEigentuemer = useCallback(
+    (e: Omit<EigentuemerProfil, 'eigentuemer_id'>): EigentuemerProfil => {
+      const kuerzel = (e.kuerzel || e.name || 'EIG')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9ÄÖÜ_-]/g, '')
+        .slice(0, 14) || 'EIG';
+      const exists = (dataRef.current.eigentuemer || []).some((x) => x.eigentuemer_id === kuerzel);
+      const id = exists ? `${kuerzel}-${Date.now().toString(36).slice(-2).toUpperCase()}` : kuerzel;
+      const created: EigentuemerProfil = {
+        ...e,
+        eigentuemer_id: id,
+        kuerzel: e.kuerzel.trim() || kuerzel,
+      };
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'EIGENTUEMER_ANGELEGT',
+          zusammenfassung: `Eigentümer „${created.name || created.kuerzel}“ angelegt`,
+        },
+        (prev) => ({
+          ...prev,
+          eigentuemer: [...(prev.eigentuemer || DEFAULT_EIGENTUEMER), created],
+        })
+      );
+      showToast(`Eigentümer ${created.name || created.kuerzel} angelegt`, 'emerald');
+      return created;
+    },
+    [commitMutation, showToast]
+  );
+
+  const updateEigentuemer = useCallback(
+    (eigentuemerId: string, patch: Partial<EigentuemerProfil>) => {
+      const list = dataRef.current.eigentuemer || DEFAULT_EIGENTUEMER;
+      const existing = list.find((x) => x.eigentuemer_id === eigentuemerId);
+      if (!existing) return;
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'EIGENTUEMER_AKTUALISIERT',
+          zusammenfassung: `Eigentümer „${patch.name || existing.name || existing.kuerzel}“ aktualisiert`,
+        },
+        (prev) => ({
+          ...prev,
+          eigentuemer: (prev.eigentuemer || DEFAULT_EIGENTUEMER).map((x) =>
+            x.eigentuemer_id === eigentuemerId ? { ...x, ...patch } : x
+          ),
+        })
+      );
+      showToast('Eigentümer gespeichert', 'emerald');
+    },
+    [commitMutation, showToast]
+  );
+
+  const deleteEigentuemer = useCallback(
+    (eigentuemerId: string) => {
+      const list = dataRef.current.eigentuemer || DEFAULT_EIGENTUEMER;
+      const existing = list.find((x) => x.eigentuemer_id === eigentuemerId);
+      if (!existing) return;
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'EIGENTUEMER_GELOESCHT',
+          zusammenfassung: `Eigentümer „${existing.name || existing.kuerzel}“ gelöscht`,
+        },
+        (prev) => ({
+          ...prev,
+          eigentuemer: (prev.eigentuemer || DEFAULT_EIGENTUEMER).filter(
+            (x) => x.eigentuemer_id !== eigentuemerId
+          ),
+        })
+      );
+      showToast(`Eigentümer ${existing.name || existing.kuerzel} gelöscht`, 'gold');
+    },
+    [commitMutation, showToast]
+  );
+
   const loadDemoData = useCallback(() => {
     dataRef.current = SEED_DATA_STATE;
     setData(SEED_DATA_STATE);
@@ -2831,6 +2917,9 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
         updateSettings,
         syncNow,
         pullFromSheets,
+        addEigentuemer,
+        updateEigentuemer,
+        deleteEigentuemer,
         addWohnung,
         updateWohnung,
         deleteWohnung,

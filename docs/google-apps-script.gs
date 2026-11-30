@@ -25,6 +25,16 @@ const GMAIL_LABEL_AHORNWEG = 'ahornweg';
 const GMAIL_LABEL_ARCHIVED = 'ImmoPilot/Archiviert';
 
 const SCHEMA = {
+  Eigentuemer: [
+    'eigentuemer_id',
+    'kuerzel',
+    'name',
+    'email',
+    'telefon',
+    'mobile',
+    'adresse',
+    'iban',
+  ],
   Wohnungen: [
     'wohnung_id',
     'objekt_typ',

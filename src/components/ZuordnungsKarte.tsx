@@ -136,7 +136,9 @@ export function ZuordnungsKarte({
   const [newObjLage, setNewObjLage] = useState('');
   const [newObjTyp, setNewObjTyp] = useState<ObjektTyp>('MIETE');
   const [newObjStrasse, setNewObjStrasse] = useState(data.wohnungen[0]?.strasse_hausnr || '');
-  const [newObjOwner, setNewObjOwner] = useState<'ICH' | 'MUTTER'>('ICH');
+  const [newObjOwner, setNewObjOwner] = useState<string>(
+    data.eigentuemer?.[0]?.eigentuemer_id || 'ICH'
+  );
 
   const handleQuickCreateObjekt = () => {
     if (!newObjLage.trim()) return;
@@ -170,7 +172,9 @@ export function ZuordnungsKarte({
   const [quickWhgStrasse, setQuickWhgStrasse] = useState(
     data.wohnungen[0]?.strasse_hausnr || ''
   );
-  const [quickWhgOwner, setQuickWhgOwner] = useState<'ICH' | 'MUTTER'>('ICH');
+  const [quickWhgOwner, setQuickWhgOwner] = useState<string>(
+    data.eigentuemer?.[0]?.eigentuemer_id || 'ICH'
+  );
 
   const activeMeters = useMemo(
     () => data.stromzaehler.filter((z) => z.status !== 'AUSGEBAUT'),
@@ -509,11 +513,14 @@ export function ZuordnungsKarte({
                 </select>
                 <select
                   value={newObjOwner}
-                  onChange={(e) => setNewObjOwner(e.target.value as 'ICH' | 'MUTTER')}
+                  onChange={(e) => setNewObjOwner(e.target.value)}
                   className="rounded-lg border border-[#262E42] bg-[#141925] px-2 py-1.5 text-xs text-white"
                 >
-                  <option value="ICH">ICH</option>
-                  <option value="MUTTER">MUTTER</option>
+                  {(data.eigentuemer || []).map((eig) => (
+                    <option key={eig.eigentuemer_id} value={eig.eigentuemer_id}>
+                      {eig.kuerzel}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
@@ -618,11 +625,14 @@ export function ZuordnungsKarte({
               />
               <select
                 value={quickWhgOwner}
-                onChange={(e) => setQuickWhgOwner(e.target.value as 'ICH' | 'MUTTER')}
+                onChange={(e) => setQuickWhgOwner(e.target.value)}
                 className="rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-xs text-white"
               >
-                <option value="ICH">Eigentümer: ICH</option>
-                <option value="MUTTER">Eigentümer: MUTTER</option>
+                {(data.eigentuemer || []).map((eig) => (
+                  <option key={eig.eigentuemer_id} value={eig.eigentuemer_id}>
+                    Eigentümer: {eig.kuerzel}
+                  </option>
+                ))}
               </select>
             </div>
           )}

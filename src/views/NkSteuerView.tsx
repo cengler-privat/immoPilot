@@ -1031,7 +1031,7 @@ export function NkSteuerView({ onOpenSettings }: NkSteuerViewProps) {
               ))}
             </div>
             <div className="flex items-center gap-1.5">
-              {(['ALLE', 'ICH', 'MUTTER'] as const).map((o) => (
+              {(['ALLE', ...(data.eigentuemer || []).map((e) => e.eigentuemer_id)]).map((o) => (
                 <button
                   key={o}
                   type="button"
@@ -1184,7 +1184,7 @@ export function NkSteuerView({ onOpenSettings }: NkSteuerViewProps) {
               ))}
             </div>
             <div className="flex items-center gap-1.5">
-              {(['ALLE', 'ICH', 'MUTTER'] as const).map((o) => (
+              {(['ALLE', ...(data.eigentuemer || []).map((e) => e.eigentuemer_id)]).map((o) => (
                 <button
                   key={o}
                   type="button"
@@ -1324,8 +1324,12 @@ export function NkSteuerView({ onOpenSettings }: NkSteuerViewProps) {
                   onChange={(e) => setStOwner(e.target.value as Eigentuemer)}
                   className="w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 text-white"
                 >
-                  <option value="ICH">ICH</option>
-                  <option value="MUTTER">MUTTER</option>
+                  {(data.eigentuemer || []).map((eig) => (
+                    <option key={eig.eigentuemer_id} value={eig.eigentuemer_id}>
+                      {eig.kuerzel}
+                      {eig.name && eig.name !== eig.kuerzel ? ` · ${eig.name}` : ''}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div className="col-span-2">

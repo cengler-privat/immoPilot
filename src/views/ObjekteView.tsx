@@ -22,6 +22,7 @@ import { useImmo } from '../store/useImmoStore';
 import type {
   Aktivitaet,
   Eigentuemer,
+  EigentuemerProfil,
   Kontakt,
   KontaktKategorie,
   Mieter,
@@ -38,6 +39,9 @@ interface ObjekteViewProps {
 export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
   const {
     data,
+    addEigentuemer,
+    updateEigentuemer,
+    deleteEigentuemer,
     addWohnung,
     updateWohnung,
     deleteWohnung,
@@ -52,14 +56,25 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
     deleteAktivitaet,
     toggleAktivitaetStatus,
   } = useImmo();
-  const [subTab, setSubTab] = useState<'OBJEKTE' | 'KONTAKTE'>('OBJEKTE');
+  const [subTab, setSubTab] = useState<'OBJEKTE' | 'KONTAKTE' | 'EIGENTUEMER'>('OBJEKTE');
   const [portfolioFilter, setPortfolioFilter] = useState<'ALLE' | 'MIETE' | 'EIGEN_FERIEN'>('ALLE');
   const [akteTarget, setAkteTarget] = useState<string | null>(null);
   const [vorlagenTarget, setVorlagenTarget] = useState<Wohnung | null>(null);
   const [showHistoryMap, setShowHistoryMap] = useState<Record<string, boolean>>({});
 
   // Modals (doppelt nutzbar für Neu + Bearbeiten)
+  const [showEigModal, setShowEigModal] = useState(false);
+  const [editEigId, setEditEigId] = useState<string | null>(null);
   const [showWhgModal, setShowWhgModal] = useState(false);
+
+  // + Eigentümer State
+  const [eigKuerzel, setEigKuerzel] = useState('');
+  const [eigName, setEigName] = useState('');
+  const [eigEmail, setEigEmail] = useState('');
+  const [eigTelefon, setEigTelefon] = useState('');
+  const [eigMobile, setEigMobile] = useState('');
+  const [eigAdresse, setEigAdresse] = useState('');
+  const [eigIban, setEigIban] = useState('');
   const [editWhgId, setEditWhgId] = useState<string | null>(null);
   const [showMieterModal, setShowMieterModal] = useState(false);
   const [editMieterId, setEditMieterId] = useState<string | null>(null);
@@ -111,6 +126,46 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
 
   const hausDocsCount = data.dokumente.filter((d) => d.wohnung_id === 'HAUS').length;
   const hausOpenActs = data.aktivitaeten.filter((a) => a.wohnung_id === 'HAUS' && a.status === 'OFFEN').length;
+
+  const openEditEig = (eig: EigentuemerProfil) => {
+    setEditEigId(eig.eigentuemer_id);
+    setEigKuerzel(eig.kuerzel);
+    setEigName(eig.name);
+    setEigEmail(eig.email || '');
+    setEigTelefon(eig.telefon || '');
+    setEigMobile(eig.mobile || '');
+    setEigAdresse(eig.adresse || '');
+    setEigIban(eig.iban || '');
+    setShowEigModal(true);
+  };
+
+  const handleSaveEig = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!eigName.trim() && !eigKuerzel.trim()) return;
+    const payload = {
+      kuerzel: eigKuerzel.trim() || eigName.trim().split(/\s+/)[0].toUpperCase(),
+      name: eigName.trim(),
+      email: eigEmail.trim(),
+      telefon: eigTelefon.trim(),
+      mobile: eigMobile.trim(),
+      adresse: eigAdresse.trim(),
+      iban: eigIban.trim(),
+    };
+    if (editEigId) {
+      updateEigentuemer(editEigId, payload);
+    } else {
+      addEigentuemer(payload);
+    }
+    setShowEigModal(false);
+    setEditEigId(null);
+    setEigKuerzel('');
+    setEigName('');
+    setEigEmail('');
+    setEigTelefon('');
+    setEigMobile('');
+    setEigAdresse('');
+    setEigIban('');
+  };
 
   const openEditWhg = (w: Wohnung) => {
     setEditWhgId(w.wohnung_id);
@@ -291,6 +346,15 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
           >
             Kontakte &amp; Vorgänge
           </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('EIGENTUEMER')}
+            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+              subTab === 'EIGENTUEMER' ? 'bg-[#EAB308] text-[#090B10]' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            Eigentümer ({(data.eigentuemer || []).length})
+          </button>
         </div>
 
         <div className="flex items-center gap-2">
@@ -319,6 +383,24 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
                 <UserPlus className="h-3.5 w-3.5" /> Mieter
               </button>
             </>
+          ) : subTab === 'EIGENTUEMER' ? (
+            <button
+              type="button"
+              onClick={() => {
+                setEditEigId(null);
+                setEigKuerzel('');
+                setEigName('');
+                setEigEmail('');
+                setEigTelefon('');
+                setEigMobile('');
+                setEigAdresse('');
+                setEigIban('');
+                setShowEigModal(true);
+              }}
+              className="inline-flex items-center gap-1 rounded-xl bg-[#EAB308] px-3 py-1.5 text-xs font-semibold text-[#090B10] hover:bg-[#FACC15]"
+            >
+              <Plus className="h-3.5 w-3.5" /> Eigentümer
+            </button>
           ) : (
             <>
               <button
@@ -655,6 +737,105 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
               })}
           </div>
         </div>
+      ) : subTab === 'EIGENTUEMER' ? (
+        /* Eigentümer-Stammdaten */
+        <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
+          {(data.eigentuemer || []).map((eig) => {
+            const objCount = data.wohnungen.filter(
+              (w) => w.eigentuemer === eig.eigentuemer_id || w.eigentuemer === eig.kuerzel
+            ).length;
+            return (
+              <article
+                key={eig.eigentuemer_id}
+                className="rounded-2xl border border-[#262E42] bg-[#141925] p-4"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded bg-[#EAB308]/15 px-2 py-0.5 text-[10px] font-semibold text-[#FACC15]">
+                        {eig.kuerzel}
+                      </span>
+                      <h3 className="text-sm font-semibold text-white">
+                        {eig.name || eig.kuerzel}
+                      </h3>
+                      <span className="text-[10px] text-slate-500">
+                        {objCount} {objCount === 1 ? 'Objekt' : 'Objekte'}
+                      </span>
+                    </div>
+                    {eig.adresse && (
+                      <div className="mt-1 text-xs text-slate-400">{eig.adresse}</div>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => openEditEig(eig)}
+                      title="Eigentümer bearbeiten"
+                      className="rounded-xl border border-[#262E42] bg-[#0E121B] p-1.5 text-slate-400 hover:border-[#EAB308]/60 hover:text-[#FACC15]"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (window.confirm(`Eigentümer „${eig.name || eig.kuerzel}“ wirklich löschen?`)) {
+                          deleteEigentuemer(eig.eigentuemer_id);
+                        }
+                      }}
+                      title="Eigentümer löschen"
+                      className="rounded-xl border border-[#262E42] bg-[#0E121B] p-1.5 text-slate-400 hover:border-red-500/50 hover:text-red-400"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mt-3 space-y-1.5 rounded-xl border border-[#262E42] bg-[#0E121B] p-3 text-xs">
+                  <div className="flex flex-wrap gap-2">
+                    {eig.email && (
+                      <a
+                        href={`mailto:${eig.email}`}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#262E42] bg-[#141925] px-2 py-1 text-[11px] text-slate-200 hover:border-[#EAB308]/50 hover:text-[#FACC15]"
+                      >
+                        <Mail className="h-3 w-3 text-[#EAB308]" /> {eig.email}
+                      </a>
+                    )}
+                    {eig.telefon && (
+                      <a
+                        href={`tel:${eig.telefon}`}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#262E42] bg-[#141925] px-2 py-1 text-[11px] text-slate-200 hover:border-[#EAB308]/50 hover:text-[#FACC15]"
+                      >
+                        <Phone className="h-3 w-3 text-[#EAB308]" /> Tel: {eig.telefon}
+                      </a>
+                    )}
+                    {eig.mobile && (
+                      <a
+                        href={`tel:${eig.mobile}`}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#262E42] bg-[#141925] px-2 py-1 text-[11px] text-slate-200 hover:border-[#EAB308]/50 hover:text-[#FACC15]"
+                      >
+                        <Phone className="h-3 w-3 text-emerald-400" /> Mobil: {eig.mobile}
+                      </a>
+                    )}
+                  </div>
+                  {eig.iban ? (
+                    <div className="pt-1 font-mono text-[11px] text-slate-300">
+                      <span className="text-slate-500">IBAN: </span>
+                      {eig.iban}
+                    </div>
+                  ) : (
+                    !eig.email &&
+                    !eig.telefon &&
+                    !eig.mobile && (
+                      <div className="text-[11px] text-slate-500">
+                        Noch keine Kontaktdaten oder IBAN hinterlegt – klicke oben auf ✏️ zum Ergänzen.
+                      </div>
+                    )
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
       ) : (
         /* Kontakte & Aktivitäten */
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -798,6 +979,118 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
 
       {/* Akten- & Vorlagen-Modals */}
       <AkteModal wohnungId={akteTarget} onClose={() => setAkteTarget(null)} />
+
+      {/* Modal: Eigentümer anlegen / bearbeiten */}
+      {showEigModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm"
+          onClick={() => setShowEigModal(false)}
+        >
+          <form
+            onSubmit={handleSaveEig}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md space-y-3 rounded-2xl border border-[#262E42] bg-[#141925] p-4 text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-white">
+                {editEigId ? 'Eigentümer bearbeiten' : 'Neuen Eigentümer anlegen'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowEigModal(false)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-400">Kürzel *</label>
+                <input
+                  required
+                  value={eigKuerzel}
+                  onChange={(e) => setEigKuerzel(e.target.value)}
+                  placeholder="z.B. ICH, MUTTER"
+                  className="w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 text-white"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-400">Name *</label>
+                <input
+                  required
+                  value={eigName}
+                  onChange={(e) => setEigName(e.target.value)}
+                  placeholder="Vor- und Nachname"
+                  className="w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 text-white"
+                />
+              </div>
+              <div className="col-span-2">
+                <label className="mb-1 block text-[11px] text-slate-400">E-Mail</label>
+                <input
+                  type="email"
+                  value={eigEmail}
+                  onChange={(e) => setEigEmail(e.target.value)}
+                  placeholder="name@beispiel.de"
+                  className="w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 text-white"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-400">Telefon</label>
+                <input
+                  type="tel"
+                  value={eigTelefon}
+                  onChange={(e) => setEigTelefon(e.target.value)}
+                  placeholder="Festnetz"
+                  className="w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 text-white"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-400">Mobil</label>
+                <input
+                  type="tel"
+                  value={eigMobile}
+                  onChange={(e) => setEigMobile(e.target.value)}
+                  placeholder="Handynummer"
+                  className="w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 text-white"
+                />
+              </div>
+              <div className="col-span-2">
+                <label className="mb-1 block text-[11px] text-slate-400">Adresse</label>
+                <input
+                  value={eigAdresse}
+                  onChange={(e) => setEigAdresse(e.target.value)}
+                  placeholder="Straße Hausnr., PLZ Ort"
+                  className="w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 text-white"
+                />
+              </div>
+              <div className="col-span-2">
+                <label className="mb-1 block text-[11px] text-slate-400">IBAN</label>
+                <input
+                  value={eigIban}
+                  onChange={(e) => setEigIban(e.target.value)}
+                  placeholder="DE00 0000 0000 0000 0000 00"
+                  className="w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 font-mono text-white"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowEigModal(false)}
+                className="rounded-xl border border-[#262E42] px-3 py-2 text-slate-300"
+              >
+                Abbrechen
+              </button>
+              <button
+                type="submit"
+                className="rounded-xl bg-[#EAB308] px-4 py-2 font-semibold text-[#090B10]"
+              >
+                Speichern
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
       <VorlagenModal
         wohnung={vorlagenTarget}
         mieter={
@@ -849,8 +1142,12 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
                   onChange={(e) => setWhgEigentuemer(e.target.value as Eigentuemer)}
                   className="w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 text-white"
                 >
-                  <option value="ICH">ICH</option>
-                  <option value="MUTTER">MUTTER</option>
+                  {(data.eigentuemer || []).map((eig) => (
+                    <option key={eig.eigentuemer_id} value={eig.eigentuemer_id}>
+                      {eig.kuerzel}
+                      {eig.name && eig.name !== eig.kuerzel ? ` · ${eig.name}` : ''}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div>

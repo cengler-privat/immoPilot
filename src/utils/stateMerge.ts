@@ -170,6 +170,12 @@ export function mergeImmoStates(
   remote: ImmoDataState
 ): ImmoDataState {
   return {
+    eigentuemer: mergeCollectionById(
+      base?.eigentuemer,
+      local.eigentuemer || [],
+      remote.eigentuemer || [],
+      (x) => x.eigentuemer_id
+    ),
     wohnungen: mergeCollectionById(base?.wohnungen, local.wohnungen, remote.wohnungen, (x) => x.wohnung_id),
     mieter: mergeCollectionById(base?.mieter, local.mieter, remote.mieter, (x) => x.mieter_id),
     kontakte: mergeCollectionById(base?.kontakte, local.kontakte, remote.kontakte, (x) => x.kontakt_id),

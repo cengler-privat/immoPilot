@@ -1,6 +1,30 @@
-import type { ImmoDataState } from '../types/immo';
+import type { EigentuemerProfil, ImmoDataState } from '../types/immo';
+
+export const DEFAULT_EIGENTUEMER: EigentuemerProfil[] = [
+  {
+    eigentuemer_id: 'ICH',
+    kuerzel: 'ICH',
+    name: 'Eigentümer 1 (Ich)',
+    email: '',
+    telefon: '',
+    mobile: '',
+    adresse: '',
+    iban: '',
+  },
+  {
+    eigentuemer_id: 'MUTTER',
+    kuerzel: 'MUTTER',
+    name: 'Eigentümer 2 (Mutter)',
+    email: '',
+    telefon: '',
+    mobile: '',
+    adresse: '',
+    iban: '',
+  },
+];
 
 export const EMPTY_DATA_STATE: ImmoDataState = {
+  eigentuemer: DEFAULT_EIGENTUEMER,
   wohnungen: [],
   mieter: [],
   kontakte: [],
@@ -60,6 +84,7 @@ export const EMPTY_DATA_STATE: ImmoDataState = {
 };
 
 export const SEED_DATA_STATE: ImmoDataState = {
+  eigentuemer: DEFAULT_EIGENTUEMER,
   wohnungen: [
     {
       wohnung_id: 'WHG-005',
