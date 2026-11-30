@@ -742,10 +742,21 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
 
                     {/* Hauptwert + ggf. Öltank-Füllstandsbalken oder 2.8.0 Einspeisung */}
                     <div className="mt-3.5 rounded-xl border border-[#262E42] bg-[#0E121B] p-3">
-                      <div className="flex items-baseline justify-between">
-                        <span className="tabular-nums text-2xl font-bold text-white">
-                          {z.aktueller_stand.toLocaleString('de-DE')} {z.einheit}
-                        </span>
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <div className="flex items-baseline gap-2.5">
+                          <span className="tabular-nums text-2xl font-bold text-white">
+                            {z.aktueller_stand.toLocaleString('de-DE')} {z.einheit}
+                          </span>
+                          {isOel && (
+                            <span className="tabular-nums rounded-lg border border-[#EAB308]/30 bg-[#EAB308]/10 px-2 py-0.5 text-sm font-semibold text-[#FACC15]">
+                              {(
+                                z.aktueller_skala_cm ??
+                                Math.round((z.aktueller_stand / cap) * (z.skala_max_cm || 170))
+                              ).toLocaleString('de-DE')}{' '}
+                              cm
+                            </span>
+                          )}
+                        </div>
                         {isOel && (
                           <span
                             className={`tabular-nums text-xs font-semibold ${
@@ -773,8 +784,10 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
                               {z.reserve_bodensatz_liter ? ` (Reserve ${z.reserve_bodensatz_liter} L)` : ''}
                             </span>
                             <span>
-                              Skala: {z.aktueller_skala_cm ?? '–'}/{z.skala_max_cm || 170} ·{' '}
-                              {(z.kalibrierpunkte || []).length} Stützpunkte
+                              Skala:{' '}
+                              {z.aktueller_skala_cm ??
+                                Math.round((z.aktueller_stand / cap) * (z.skala_max_cm || 170))}
+                              /{z.skala_max_cm || 170} cm · {(z.kalibrierpunkte || []).length} Stützpunkte
                             </span>
                           </div>
                         </>
