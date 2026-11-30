@@ -1518,9 +1518,6 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
       {kalTarget && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setKalTarget(null);
-          }}
         >
           <form
             onSubmit={async (e) => {
@@ -1649,9 +1646,6 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
       {refTarget && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setRefTarget(null);
-          }}
         >
           <form
             onSubmit={async (e) => {
@@ -1728,9 +1722,6 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
       {ehReadTarget && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setEhReadTarget(null);
-          }}
         >
           <form
             onSubmit={(e) => {
@@ -1817,9 +1808,6 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
       {oelTarget && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setOelTarget(null);
-          }}
         >
           <form
             onSubmit={(e) => {
@@ -1907,9 +1895,6 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
       {showNewEhMeter && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setShowNewEhMeter(false);
-          }}
         >
           <form
             onSubmit={(e) => {
@@ -2005,9 +1990,6 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
       {showEhSteuerModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setShowEhSteuerModal(false);
-          }}
         >
           <form
             onSubmit={(e) => {
@@ -2147,9 +2129,6 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
       {showAddModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setShowAddModal(false);
-          }}
         >
           <form
             onSubmit={handleCreateOrExchangeZaehler}
@@ -2400,9 +2379,6 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
       {readingTarget && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setReadingTarget(null);
-          }}
         >
           <form
             onSubmit={handleSaveReading}

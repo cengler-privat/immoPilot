@@ -986,9 +986,6 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
       {showEigModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setShowEigModal(false);
-          }}
         >
           <form
             onSubmit={handleSaveEig}
@@ -1109,9 +1106,6 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
       {showWhgModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setShowWhgModal(false);
-          }}
         >
           <form
             onSubmit={handleSaveWhg}
@@ -1261,9 +1255,6 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
       {showMieterModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setShowMieterModal(false);
-          }}
         >
           <form
             onSubmit={(e) => void handleSaveMieter(e)}
@@ -1398,9 +1389,6 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
       {showKontaktModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setShowKontaktModal(false);
-          }}
         >
           <form
             onSubmit={handleSaveKontakt}
@@ -1500,9 +1488,6 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
       {showAktModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setShowAktModal(false);
-          }}
         >
           <form
             onSubmit={handleSaveAkt}

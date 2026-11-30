@@ -35,12 +35,7 @@ export function FristenDrawer({ open, onClose }: FristenDrawerProps) {
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/75 backdrop-blur-sm"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/75 backdrop-blur-sm">
       <div
         className="flex h-full w-full max-w-md flex-col border-l border-[#262E42] bg-[#141925]"
         onClick={(e) => e.stopPropagation()}
