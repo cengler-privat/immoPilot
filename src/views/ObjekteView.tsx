@@ -8,8 +8,10 @@ import {
   History,
   Home,
   Mail,
+  Pencil,
   Phone,
   Plus,
+  Trash2,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -17,7 +19,16 @@ import { AkteModal } from '../components/AkteModal';
 import { UploadPlusMenu } from '../components/UploadPlusMenu';
 import { VorlagenModal } from '../components/VorlagenModal';
 import { useImmo } from '../store/useImmoStore';
-import type { Eigentuemer, KontaktKategorie, ObjektTyp, UploadedSourceFile, Wohnung } from '../types/immo';
+import type {
+  Aktivitaet,
+  Eigentuemer,
+  Kontakt,
+  KontaktKategorie,
+  Mieter,
+  ObjektTyp,
+  UploadedSourceFile,
+  Wohnung,
+} from '../types/immo';
 import { formatDateDe, formatEur, getWohnungLabel, isMieterAktiv, todayIso } from '../utils/format';
 
 interface ObjekteViewProps {
@@ -25,18 +36,37 @@ interface ObjekteViewProps {
 }
 
 export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
-  const { data, addWohnung, addMieter, addKontakt, addAktivitaet, toggleAktivitaetStatus } = useImmo();
+  const {
+    data,
+    addWohnung,
+    updateWohnung,
+    deleteWohnung,
+    addMieter,
+    updateMieter,
+    deleteMieter,
+    addKontakt,
+    updateKontakt,
+    deleteKontakt,
+    addAktivitaet,
+    updateAktivitaet,
+    deleteAktivitaet,
+    toggleAktivitaetStatus,
+  } = useImmo();
   const [subTab, setSubTab] = useState<'OBJEKTE' | 'KONTAKTE'>('OBJEKTE');
   const [portfolioFilter, setPortfolioFilter] = useState<'ALLE' | 'MIETE' | 'EIGEN_FERIEN'>('ALLE');
   const [akteTarget, setAkteTarget] = useState<string | null>(null);
   const [vorlagenTarget, setVorlagenTarget] = useState<Wohnung | null>(null);
   const [showHistoryMap, setShowHistoryMap] = useState<Record<string, boolean>>({});
 
-  // Modals
+  // Modals (doppelt nutzbar für Neu + Bearbeiten)
   const [showWhgModal, setShowWhgModal] = useState(false);
+  const [editWhgId, setEditWhgId] = useState<string | null>(null);
   const [showMieterModal, setShowMieterModal] = useState(false);
+  const [editMieterId, setEditMieterId] = useState<string | null>(null);
   const [showKontaktModal, setShowKontaktModal] = useState(false);
+  const [editKontaktId, setEditKontaktId] = useState<string | null>(null);
   const [showAktModal, setShowAktModal] = useState(false);
+  const [editAktId, setEditAktId] = useState<string | null>(null);
 
   // + Wohnung State
   const [whgObjTyp, setWhgObjTyp] = useState<ObjektTyp>('MIETE');
@@ -59,6 +89,7 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
   const [mEmail, setMEmail] = useState('');
   const [mPersonen, setMPersonen] = useState('2');
   const [mEinzug, setMEinzug] = useState(todayIso());
+  const [mAuszug, setMAuszug] = useState('');
   const [mKalt, setMKalt] = useState('700');
   const [mNk, setMNk] = useState('190');
   const [mContractFile, setMContractFile] = useState<UploadedSourceFile | null>(null);
@@ -81,10 +112,63 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
   const hausDocsCount = data.dokumente.filter((d) => d.wohnung_id === 'HAUS').length;
   const hausOpenActs = data.aktivitaeten.filter((a) => a.wohnung_id === 'HAUS' && a.status === 'OFFEN').length;
 
+  const openEditWhg = (w: Wohnung) => {
+    setEditWhgId(w.wohnung_id);
+    setWhgObjTyp(w.objekt_typ || 'MIETE');
+    setWhgIcon(w.icon_badge || '🏢');
+    setWhgKaufpreis(w.kaufpreis_inkl_nk !== undefined ? String(w.kaufpreis_inkl_nk) : '');
+    setWhgNr(w.wohnungs_nr);
+    setWhgEigentuemer(w.eigentuemer);
+    setWhgStrasse(w.strasse_hausnr);
+    setWhgPlzOrt(w.plz_ort);
+    setWhgLage(w.lage);
+    setWhgQm(String(w.wohnflaeche_qm));
+    setWhgBaujahr(String(w.baujahr));
+    setWhgMe(String(w.me_anteil));
+    setWhgGrundsteuer(String(w.grundsteuer_jahr));
+    setShowWhgModal(true);
+  };
+
+  const openEditMieter = (m: Mieter) => {
+    setEditMieterId(m.mieter_id);
+    setMWhgId(m.wohnung_id);
+    setMName(m.name);
+    setMTel(m.telefon || '');
+    setMEmail(m.email || '');
+    setMPersonen(String(m.personen_anzahl));
+    setMEinzug(m.einzugsdatum);
+    setMAuszug(m.auszugsdatum || '');
+    setMKalt(String(m.kaltmiete_monat));
+    setMNk(String(m.nk_vorauszahlung_monat));
+    setMContractFile(null);
+    setShowMieterModal(true);
+  };
+
+  const openEditKontakt = (k: Kontakt) => {
+    setEditKontaktId(k.kontakt_id);
+    setKName(k.name);
+    setKKat(k.kategorie);
+    setKTel(k.telefon || '');
+    setKEmail(k.email || '');
+    setKKundenNr(k.kunden_nr || '');
+    setKWhgId(k.wohnung_id);
+    setShowKontaktModal(true);
+  };
+
+  const openEditAkt = (a: Aktivitaet) => {
+    setEditAktId(a.aktivitaet_id);
+    setABetreff(a.betreff);
+    setADatum(a.datum);
+    setAWhgId(a.wohnung_id);
+    setAKontaktId(a.kontakt_id || '');
+    setANotiz(a.notiz || '');
+    setShowAktModal(true);
+  };
+
   const handleSaveWhg = (e: React.FormEvent) => {
     e.preventDefault();
     if (!whgLage.trim()) return;
-    addWohnung({
+    const payload = {
       objekt_typ: whgObjTyp,
       eigentuemer: whgEigentuemer,
       strasse_hausnr: whgStrasse.trim(),
@@ -98,8 +182,14 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
       breitbandkabel_jahr: 0,
       kaufpreis_inkl_nk: whgKaufpreis ? Number(whgKaufpreis.replace(',', '.')) : undefined,
       icon_badge: whgIcon,
-    });
+    };
+    if (editWhgId) {
+      updateWohnung(editWhgId, payload);
+    } else {
+      addWohnung(payload);
+    }
     setShowWhgModal(false);
+    setEditWhgId(null);
     setWhgNr('');
     setWhgLage('');
     setWhgKaufpreis('');
@@ -108,38 +198,49 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
   const handleSaveMieter = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!mName.trim() || !mWhgId) return;
-    await addMieter(
-      {
-        wohnung_id: mWhgId,
-        name: mName.trim(),
-        telefon: mTel.trim(),
-        email: mEmail.trim(),
-        personen_anzahl: Number(mPersonen) || 1,
-        einzugsdatum: mEinzug,
-        kaltmiete_monat: Number(mKalt.replace(',', '.')) || 0,
-        nk_vorauszahlung_monat: Number(mNk.replace(',', '.')) || 0,
-      },
-      mContractFile
-    );
+    const payload = {
+      wohnung_id: mWhgId,
+      name: mName.trim(),
+      telefon: mTel.trim(),
+      email: mEmail.trim(),
+      personen_anzahl: Number(mPersonen) || 1,
+      einzugsdatum: mEinzug,
+      auszugsdatum: mAuszug.trim() || undefined,
+      kaltmiete_monat: Number(mKalt.replace(',', '.')) || 0,
+      nk_vorauszahlung_monat: Number(mNk.replace(',', '.')) || 0,
+    };
+    if (editMieterId) {
+      updateMieter(editMieterId, payload);
+    } else {
+      await addMieter(payload, mContractFile);
+    }
     setShowMieterModal(false);
+    setEditMieterId(null);
     setMName('');
     setMTel('');
     setMEmail('');
+    setMAuszug('');
     setMContractFile(null);
   };
 
   const handleSaveKontakt = (e: React.FormEvent) => {
     e.preventDefault();
     if (!kName.trim()) return;
-    addKontakt({
+    const payload = {
       name: kName.trim(),
       kategorie: kKat,
       telefon: kTel.trim(),
       email: kEmail.trim(),
       kunden_nr: kKundenNr.trim(),
       wohnung_id: kWhgId,
-    });
+    };
+    if (editKontaktId) {
+      updateKontakt(editKontaktId, payload);
+    } else {
+      addKontakt(payload);
+    }
     setShowKontaktModal(false);
+    setEditKontaktId(null);
     setKName('');
     setKTel('');
     setKEmail('');
@@ -149,15 +250,20 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
   const handleSaveAkt = (e: React.FormEvent) => {
     e.preventDefault();
     if (!aBetreff.trim()) return;
-    addAktivitaet({
+    const payload = {
       datum: aDatum,
       wohnung_id: aWhgId,
       kontakt_id: aKontaktId || undefined,
       betreff: aBetreff.trim(),
-      status: 'OFFEN',
       notiz: aNotiz.trim() || undefined,
-    });
+    };
+    if (editAktId) {
+      updateAktivitaet(editAktId, payload);
+    } else {
+      addAktivitaet({ ...payload, status: 'OFFEN' });
+    }
     setShowAktModal(false);
+    setEditAktId(null);
     setABetreff('');
     setANotiz('');
   };
@@ -192,14 +298,19 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
             <>
               <button
                 type="button"
-                onClick={() => setShowWhgModal(true)}
+                onClick={() => {
+                  setEditWhgId(null);
+                  setShowWhgModal(true);
+                }}
                 className="inline-flex items-center gap-1 rounded-xl border border-[#262E42] bg-[#141925] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-[#EAB308]/60 hover:text-[#FACC15]"
               >
-                <Plus className="h-3.5 w-3.5" /> Whg.
+                <Plus className="h-3.5 w-3.5" /> Objekt
               </button>
               <button
                 type="button"
                 onClick={() => {
+                  setEditMieterId(null);
+                  setMAuszug('');
                   setMWhgId(data.wohnungen[0]?.wohnung_id || '');
                   setShowMieterModal(true);
                 }}
@@ -212,14 +323,20 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
             <>
               <button
                 type="button"
-                onClick={() => setShowKontaktModal(true)}
+                onClick={() => {
+                  setEditKontaktId(null);
+                  setShowKontaktModal(true);
+                }}
                 className="inline-flex items-center gap-1 rounded-xl border border-[#262E42] bg-[#141925] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-[#EAB308]/60 hover:text-[#FACC15]"
               >
                 <Plus className="h-3.5 w-3.5" /> Kontakt
               </button>
               <button
                 type="button"
-                onClick={() => setShowAktModal(true)}
+                onClick={() => {
+                  setEditAktId(null);
+                  setShowAktModal(true);
+                }}
                 className="inline-flex items-center gap-1 rounded-xl bg-[#EAB308] px-3 py-1.5 text-xs font-semibold text-[#090B10] hover:bg-[#FACC15]"
               >
                 <Plus className="h-3.5 w-3.5" /> Aktivität
@@ -354,13 +471,13 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
                           </div>
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-1.5">
+                        <div className="flex shrink-0 items-center gap-1">
                           {isMiete && (
                             <button
                               type="button"
                               onClick={() => setVorlagenTarget(w)}
                               title="1-Klick-Dokumentenvorlagen (PDF)"
-                              className="inline-flex items-center gap-1 rounded-xl border border-[#262E42] bg-[#0E121B] px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-[#EAB308]/60 hover:text-[#FACC15]"
+                              className="inline-flex items-center gap-1 rounded-xl border border-[#262E42] bg-[#0E121B] px-2 py-1.5 text-xs font-medium text-slate-300 transition hover:border-[#EAB308]/60 hover:text-[#FACC15]"
                             >
                               <FileText className="h-3.5 w-3.5 text-[#EAB308]" />
                               <span className="hidden sm:inline">Vorlagen</span>
@@ -369,10 +486,30 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
                           <button
                             type="button"
                             onClick={() => setAkteTarget(w.wohnung_id)}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-[#262E42] bg-[#0E121B] px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-[#EAB308]/60 hover:text-[#FACC15]"
+                            className="inline-flex items-center gap-1 rounded-xl border border-[#262E42] bg-[#0E121B] px-2 py-1.5 text-xs font-medium text-slate-200 transition hover:border-[#EAB308]/60 hover:text-[#FACC15]"
                           >
                             <FolderOpen className="h-3.5 w-3.5 text-[#EAB308]" />
                             Akte ({docCount})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEditWhg(w)}
+                            title="Objekt bearbeiten"
+                            className="rounded-xl border border-[#262E42] bg-[#0E121B] p-1.5 text-slate-400 hover:border-[#EAB308]/60 hover:text-[#FACC15]"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (window.confirm(`Objekt „${w.wohnungs_nr} · ${w.lage}“ wirklich löschen?`)) {
+                                deleteWohnung(w.wohnung_id);
+                              }
+                            }}
+                            title="Objekt löschen"
+                            className="rounded-xl border border-[#262E42] bg-[#0E121B] p-1.5 text-slate-400 hover:border-red-500/50 hover:text-red-400"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       </div>
@@ -411,12 +548,36 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
                                       {m.personen_anzahl} Pers. · seit {formatDateDe(m.einzugsdatum)}
                                     </div>
                                   </div>
-                                  <div className="tabular-nums text-right">
-                                    <div className="text-xs font-semibold text-emerald-400">
-                                      {formatEur(m.kaltmiete_monat)} Kalt
+                                  <div className="flex items-start gap-2">
+                                    <div className="tabular-nums text-right">
+                                      <div className="text-xs font-semibold text-emerald-400">
+                                        {formatEur(m.kaltmiete_monat)} Kalt
+                                      </div>
+                                      <div className="text-[11px] text-slate-400">
+                                        + {formatEur(m.nk_vorauszahlung_monat)} NK
+                                      </div>
                                     </div>
-                                    <div className="text-[11px] text-slate-400">
-                                      + {formatEur(m.nk_vorauszahlung_monat)} NK
+                                    <div className="flex items-center gap-0.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => openEditMieter(m)}
+                                        title="Mieter bearbeiten"
+                                        className="rounded-lg p-1 text-slate-400 hover:bg-[#262E42] hover:text-[#FACC15]"
+                                      >
+                                        <Pencil className="h-3 w-3" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          if (window.confirm(`Mieter „${m.name}“ wirklich löschen?`)) {
+                                            deleteMieter(m.mieter_id);
+                                          }
+                                        }}
+                                        title="Mieter löschen"
+                                        className="rounded-lg p-1 text-slate-400 hover:bg-red-500/15 hover:text-red-400"
+                                      >
+                                        <Trash2 className="h-3 w-3" />
+                                      </button>
                                     </div>
                                   </div>
                                 </div>
@@ -519,6 +680,28 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
                         {k.kunden_nr && <span className="tabular-nums">· Kd-Nr: {k.kunden_nr}</span>}
                       </div>
                     </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => openEditKontakt(k)}
+                        title="Kontakt bearbeiten"
+                        className="rounded-lg p-1 text-slate-400 hover:bg-[#262E42] hover:text-[#FACC15]"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (window.confirm(`Kontakt „${k.name}“ wirklich löschen?`)) {
+                            deleteKontakt(k.kontakt_id);
+                          }
+                        }}
+                        title="Kontakt löschen"
+                        className="rounded-lg p-1 text-slate-400 hover:bg-red-500/15 hover:text-red-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
                   <div className="mt-2 flex flex-wrap gap-3">
                     {k.telefon && (
@@ -567,22 +750,44 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
                       </div>
                       {a.notiz && <p className="mt-1 text-[11px] text-slate-500">{a.notiz}</p>}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => toggleAktivitaetStatus(a.aktivitaet_id)}
-                      className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-semibold transition ${
-                        a.status === 'ERLEDIGT'
-                          ? 'bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25'
-                          : 'bg-red-500/15 text-red-400 hover:bg-red-500/25'
-                      }`}
-                    >
-                      {a.status === 'ERLEDIGT' ? (
-                        <CheckCircle2 className="h-3 w-3" />
-                      ) : (
-                        <Clock className="h-3 w-3" />
-                      )}
-                      {a.status}
-                    </button>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => toggleAktivitaetStatus(a.aktivitaet_id)}
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-semibold transition ${
+                          a.status === 'ERLEDIGT'
+                            ? 'bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25'
+                            : 'bg-red-500/15 text-red-400 hover:bg-red-500/25'
+                        }`}
+                      >
+                        {a.status === 'ERLEDIGT' ? (
+                          <CheckCircle2 className="h-3 w-3" />
+                        ) : (
+                          <Clock className="h-3 w-3" />
+                        )}
+                        {a.status}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditAkt(a)}
+                        title="Vorgang bearbeiten"
+                        className="rounded-lg p-1 text-slate-400 hover:bg-[#262E42] hover:text-[#FACC15]"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (window.confirm(`Vorgang „${a.betreff}“ wirklich löschen?`)) {
+                            deleteAktivitaet(a.aktivitaet_id);
+                          }
+                        }}
+                        title="Vorgang löschen"
+                        className="rounded-lg p-1 text-slate-400 hover:bg-red-500/15 hover:text-red-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
                 );
               })}

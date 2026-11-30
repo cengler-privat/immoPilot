@@ -159,11 +159,14 @@ interface ImmoContextValue {
   // Audited CRUD actions
   addWohnung: (w: Omit<Wohnung, 'wohnung_id'>, quelle?: ProtokollQuelle) => Wohnung;
   updateWohnung: (wohnungId: string, patch: Partial<Wohnung>) => void;
+  deleteWohnung: (wohnungId: string) => void;
   addMieter: (
     m: Omit<Mieter, 'mieter_id'>,
     contractFile?: UploadedSourceFile | null,
     quelle?: ProtokollQuelle
   ) => Promise<Mieter>;
+  updateMieter: (mieterId: string, patch: Partial<Mieter>) => void;
+  deleteMieter: (mieterId: string) => void;
   updateMieterNkVorauszahlung: (
     mieterId: string,
     neuerBetrag: number,
@@ -171,14 +174,25 @@ interface ImmoContextValue {
     quelle?: ProtokollQuelle
   ) => void;
   addKontakt: (k: Omit<Kontakt, 'kontakt_id'>, quelle?: ProtokollQuelle) => Kontakt;
+  updateKontakt: (kontaktId: string, patch: Partial<Kontakt>) => void;
+  deleteKontakt: (kontaktId: string) => void;
   addAktivitaet: (a: Omit<Aktivitaet, 'aktivitaet_id'>, quelle?: ProtokollQuelle) => Aktivitaet;
+  updateAktivitaet: (aktivitaetId: string, patch: Partial<Aktivitaet>) => void;
+  deleteAktivitaet: (aktivitaetId: string) => void;
   toggleAktivitaetStatus: (aktivitaetId: string) => void;
   bookAnalyzedDocument: (input: BookDocumentInput) => Promise<Dokument>;
+  updateDokument: (dokumentId: string, patch: Partial<Dokument>) => void;
+  deleteDokument: (dokumentId: string) => void;
   upsertNkAbrechnung: (nk: NkAbrechnung, quelle?: ProtokollQuelle) => void;
+  deleteNkAbrechnung: (nkId: string) => void;
   finalizeNkAbrechnung: (nk: NkAbrechnung, pdfBase64: string, pdfDataUrl: string, fileName: string) => Promise<void>;
   addSteuerBeleg: (b: Omit<SteuerBeleg, 'beleg_id'>, quelle?: ProtokollQuelle) => SteuerBeleg;
+  updateSteuerBeleg: (belegId: string, patch: Partial<SteuerBeleg>) => void;
+  deleteSteuerBeleg: (belegId: string) => void;
   addStromzaehler: (z: Omit<Stromzaehler, 'zaehler_id' | 'historie'>, quelle?: ProtokollQuelle) => Stromzaehler;
   updateStromzaehler: (zaehlerId: string, patch: Partial<Stromzaehler>) => void;
+  deleteStromzaehler: (zaehlerId: string) => void;
+  deleteZaehlerAblesung: (zaehlerId: string, datum: string, standWert?: number) => void;
   exchangeStromzaehler: (
     oldZaehlerId: string,
     newMeter: Omit<Stromzaehler, 'zaehler_id' | 'historie'>,
@@ -202,6 +216,9 @@ interface ImmoContextValue {
     quelle?: ProtokollQuelle
   ) => void;
   addEigenheimZaehler: (z: Omit<EigenheimZaehler, 'id' | 'historie'>) => EigenheimZaehler;
+  updateEigenheimZaehler: (zaehlerId: string, patch: Partial<EigenheimZaehler>) => void;
+  deleteEigenheimZaehler: (zaehlerId: string) => void;
+  deleteEigenheimAblesung: (zaehlerId: string, datum: string, wert: number) => void;
   recordEigenheimAblesung: (
     zaehlerId: string,
     reading: { datum: string; wert: number; wert_neben?: number; notiz?: string; dokument_id?: string }
@@ -221,6 +238,8 @@ interface ImmoContextValue {
     }
   ) => Promise<void>;
   addEigenheimSteuerBeleg: (b: Omit<EigenheimSteuerBeleg, 'beleg_id'>, quelle?: ProtokollQuelle) => EigenheimSteuerBeleg;
+  updateEigenheimSteuerBeleg: (belegId: string, patch: Partial<EigenheimSteuerBeleg>) => void;
+  deleteEigenheimSteuerBeleg: (belegId: string) => void;
   addKiRegel: (regelText: string) => void;
   toggleKiRegel: (regelId: string) => void;
   deleteKiRegel: (regelId: string) => void;
@@ -2349,6 +2368,439 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
     [persistLocal, pushToCloud, showToast]
   );
 
+  const deleteWohnung = useCallback(
+    (wohnungId: string) => {
+      const existing = dataRef.current.wohnungen.find((w) => w.wohnung_id === wohnungId);
+      if (!existing) return;
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'WOHNUNG_GELOESCHT',
+          zusammenfassung: `Objekt ${existing.wohnungs_nr} (${existing.lage}) gelöscht`,
+        },
+        (prev) => ({
+          ...prev,
+          wohnungen: prev.wohnungen.filter((w) => w.wohnung_id !== wohnungId),
+        })
+      );
+      showToast(`Objekt ${existing.wohnungs_nr} gelöscht`, 'gold');
+    },
+    [commitMutation, showToast]
+  );
+
+  const updateMieter = useCallback(
+    (mieterId: string, patch: Partial<Mieter>) => {
+      const existing = dataRef.current.mieter.find((m) => m.mieter_id === mieterId);
+      if (!existing) return;
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'MIETER_AKTUALISIERT',
+          zusammenfassung: `Mieter ${patch.name || existing.name} aktualisiert`,
+        },
+        (prev) => ({
+          ...prev,
+          mieter: prev.mieter.map((m) => (m.mieter_id === mieterId ? { ...m, ...patch } : m)),
+        })
+      );
+      showToast(`Mieter ${patch.name || existing.name} gespeichert`, 'emerald');
+    },
+    [commitMutation, showToast]
+  );
+
+  const deleteMieter = useCallback(
+    (mieterId: string) => {
+      const existing = dataRef.current.mieter.find((m) => m.mieter_id === mieterId);
+      if (!existing) return;
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'MIETER_GELOESCHT',
+          zusammenfassung: `Mieter ${existing.name} gelöscht`,
+        },
+        (prev) => ({
+          ...prev,
+          mieter: prev.mieter.filter((m) => m.mieter_id !== mieterId),
+        })
+      );
+      showToast(`Mieter ${existing.name} gelöscht`, 'gold');
+    },
+    [commitMutation, showToast]
+  );
+
+  const updateKontakt = useCallback(
+    (kontaktId: string, patch: Partial<Kontakt>) => {
+      const existing = dataRef.current.kontakte.find((k) => k.kontakt_id === kontaktId);
+      if (!existing) return;
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'KONTAKT_AKTUALISIERT',
+          zusammenfassung: `Kontakt ${patch.name || existing.name} aktualisiert`,
+        },
+        (prev) => ({
+          ...prev,
+          kontakte: prev.kontakte.map((k) => (k.kontakt_id === kontaktId ? { ...k, ...patch } : k)),
+        })
+      );
+      showToast(`Kontakt ${patch.name || existing.name} gespeichert`, 'emerald');
+    },
+    [commitMutation, showToast]
+  );
+
+  const deleteKontakt = useCallback(
+    (kontaktId: string) => {
+      const existing = dataRef.current.kontakte.find((k) => k.kontakt_id === kontaktId);
+      if (!existing) return;
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'KONTAKT_GELOESCHT',
+          zusammenfassung: `Kontakt ${existing.name} gelöscht`,
+        },
+        (prev) => ({
+          ...prev,
+          kontakte: prev.kontakte.filter((k) => k.kontakt_id !== kontaktId),
+        })
+      );
+      showToast(`Kontakt ${existing.name} gelöscht`, 'gold');
+    },
+    [commitMutation, showToast]
+  );
+
+  const updateAktivitaet = useCallback(
+    (aktivitaetId: string, patch: Partial<Aktivitaet>) => {
+      const existing = dataRef.current.aktivitaeten.find((a) => a.aktivitaet_id === aktivitaetId);
+      if (!existing) return;
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'AKTIVITAET_AKTUALISIERT',
+          zusammenfassung: `Vorgang „${patch.betreff || existing.betreff}“ aktualisiert`,
+        },
+        (prev) => ({
+          ...prev,
+          aktivitaeten: prev.aktivitaeten.map((a) =>
+            a.aktivitaet_id === aktivitaetId ? { ...a, ...patch } : a
+          ),
+        })
+      );
+      showToast('Vorgang gespeichert', 'emerald');
+    },
+    [commitMutation, showToast]
+  );
+
+  const deleteAktivitaet = useCallback(
+    (aktivitaetId: string) => {
+      const existing = dataRef.current.aktivitaeten.find((a) => a.aktivitaet_id === aktivitaetId);
+      if (!existing) return;
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'AKTIVITAET_GELOESCHT',
+          zusammenfassung: `Vorgang „${existing.betreff}“ gelöscht`,
+        },
+        (prev) => ({
+          ...prev,
+          aktivitaeten: prev.aktivitaeten.filter((a) => a.aktivitaet_id !== aktivitaetId),
+        })
+      );
+      showToast('Vorgang gelöscht', 'gold');
+    },
+    [commitMutation, showToast]
+  );
+
+  const updateDokument = useCallback(
+    (dokumentId: string, patch: Partial<Dokument>) => {
+      const existing = dataRef.current.dokumente.find((d) => d.dokument_id === dokumentId);
+      if (!existing) return;
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'DOKUMENT_AKTUALISIERT',
+          zusammenfassung: `Beleg „${patch.dateiname || existing.dateiname}“ aktualisiert`,
+        },
+        (prev) => ({
+          ...prev,
+          dokumente: prev.dokumente.map((d) =>
+            d.dokument_id === dokumentId ? { ...d, ...patch } : d
+          ),
+        })
+      );
+      showToast('Beleg aktualisiert', 'emerald');
+    },
+    [commitMutation, showToast]
+  );
+
+  const deleteDokument = useCallback(
+    (dokumentId: string) => {
+      const existing = dataRef.current.dokumente.find((d) => d.dokument_id === dokumentId);
+      if (!existing) return;
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'DOKUMENT_GELOESCHT',
+          zusammenfassung: `Beleg „${existing.dateiname}“ gelöscht`,
+        },
+        (prev) => ({
+          ...prev,
+          dokumente: prev.dokumente.filter((d) => d.dokument_id !== dokumentId),
+        })
+      );
+      showToast('Beleg gelöscht', 'gold');
+    },
+    [commitMutation, showToast]
+  );
+
+  const deleteNkAbrechnung = useCallback(
+    (nkId: string) => {
+      const existing = dataRef.current.nk_abrechnungen.find((n) => n.nk_id === nkId);
+      if (!existing) return;
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'NK_GELOESCHT',
+          zusammenfassung: `NK-Abrechnung ${existing.jahr} (${existing.wohnung_id}) gelöscht`,
+        },
+        (prev) => ({
+          ...prev,
+          nk_abrechnungen: prev.nk_abrechnungen.filter((n) => n.nk_id !== nkId),
+        })
+      );
+      showToast(`NK-Abrechnung ${existing.jahr} gelöscht`, 'gold');
+    },
+    [commitMutation, showToast]
+  );
+
+  const updateSteuerBeleg = useCallback(
+    (belegId: string, patch: Partial<SteuerBeleg>) => {
+      const existing = dataRef.current.steuer_belege.find((b) => b.beleg_id === belegId);
+      if (!existing) return;
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'STEUERBELEG_AKTUALISIERT',
+          zusammenfassung: `Steuerbeleg „${patch.bezeichnung || existing.bezeichnung}“ aktualisiert`,
+        },
+        (prev) => ({
+          ...prev,
+          steuer_belege: prev.steuer_belege.map((b) =>
+            b.beleg_id === belegId ? { ...b, ...patch } : b
+          ),
+        })
+      );
+      showToast('Steuerbeleg gespeichert', 'emerald');
+    },
+    [commitMutation, showToast]
+  );
+
+  const deleteSteuerBeleg = useCallback(
+    (belegId: string) => {
+      const existing = dataRef.current.steuer_belege.find((b) => b.beleg_id === belegId);
+      if (!existing) return;
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'STEUERBELEG_GELOESCHT',
+          zusammenfassung: `Steuerbeleg „${existing.bezeichnung}“ gelöscht`,
+        },
+        (prev) => ({
+          ...prev,
+          steuer_belege: prev.steuer_belege.filter((b) => b.beleg_id !== belegId),
+        })
+      );
+      showToast('Steuerbeleg gelöscht', 'gold');
+    },
+    [commitMutation, showToast]
+  );
+
+  const deleteStromzaehler = useCallback(
+    (zaehlerId: string) => {
+      const existing = dataRef.current.stromzaehler.find((z) => z.zaehler_id === zaehlerId);
+      if (!existing) return;
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'ZAEHLER_GELOESCHT',
+          zusammenfassung: `Zähler ${existing.zaehlernummer} gelöscht`,
+        },
+        (prev) => ({
+          ...prev,
+          stromzaehler: prev.stromzaehler.filter((z) => z.zaehler_id !== zaehlerId),
+        })
+      );
+      showToast(`Zähler ${existing.zaehlernummer} gelöscht`, 'gold');
+    },
+    [commitMutation, showToast]
+  );
+
+  const deleteZaehlerAblesung = useCallback(
+    (zaehlerId: string, datum: string, standWert?: number) => {
+      const existing = dataRef.current.stromzaehler.find((z) => z.zaehler_id === zaehlerId);
+      if (!existing) return;
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'ABLESUNG_GELOESCHT',
+          zusammenfassung: `Ablesung vom ${datum} bei Zähler ${existing.zaehlernummer} gelöscht`,
+        },
+        (prev) => ({
+          ...prev,
+          stromzaehler: prev.stromzaehler.map((z) => {
+            if (z.zaehler_id !== zaehlerId) return z;
+            let removed = false;
+            const nextHist = z.historie.filter((h) => {
+              if (
+                !removed &&
+                h.datum === datum &&
+                (standWert === undefined ||
+                  h.stand_gesamt === standWert ||
+                  h.stand_ht === standWert)
+              ) {
+                removed = true;
+                return false;
+              }
+              return true;
+            });
+            const latest = [...nextHist].sort((a, b) => b.datum.localeCompare(a.datum))[0];
+            return {
+              ...z,
+              historie: nextHist,
+              letzter_stand_ht: latest ? latest.stand_ht : z.letzter_stand_ht,
+              letzter_stand_nt: latest ? latest.stand_nt : z.letzter_stand_nt,
+              letzter_stand_gesamt: latest ? latest.stand_gesamt : z.letzter_stand_gesamt,
+              ablesedatum: latest ? latest.datum : z.ablesedatum,
+            };
+          }),
+        })
+      );
+      showToast('Ablesung gelöscht', 'gold');
+    },
+    [commitMutation, showToast]
+  );
+
+  const updateEigenheimZaehler = useCallback(
+    (zaehlerId: string, patch: Partial<EigenheimZaehler>) => {
+      const existing = dataRef.current.eigenheim_zaehler.find((z) => z.id === zaehlerId);
+      if (!existing) return;
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'EIGENHEIM_ZAEHLER_AKTUALISIERT',
+          zusammenfassung: `Eigenheim-Zähler „${patch.bezeichnung || existing.bezeichnung}“ aktualisiert`,
+        },
+        (prev) => ({
+          ...prev,
+          eigenheim_zaehler: prev.eigenheim_zaehler.map((z) =>
+            z.id === zaehlerId ? { ...z, ...patch } : z
+          ),
+        })
+      );
+      showToast('Zähler gespeichert', 'emerald');
+    },
+    [commitMutation, showToast]
+  );
+
+  const deleteEigenheimZaehler = useCallback(
+    (zaehlerId: string) => {
+      const existing = dataRef.current.eigenheim_zaehler.find((z) => z.id === zaehlerId);
+      if (!existing) return;
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'EIGENHEIM_ZAEHLER_GELOESCHT',
+          zusammenfassung: `Eigenheim-Zähler „${existing.bezeichnung}“ gelöscht`,
+        },
+        (prev) => ({
+          ...prev,
+          eigenheim_zaehler: prev.eigenheim_zaehler.filter((z) => z.id !== zaehlerId),
+        })
+      );
+      showToast(`Zähler „${existing.bezeichnung}“ gelöscht`, 'gold');
+    },
+    [commitMutation, showToast]
+  );
+
+  const deleteEigenheimAblesung = useCallback(
+    (zaehlerId: string, datum: string, wert: number) => {
+      const existing = dataRef.current.eigenheim_zaehler.find((z) => z.id === zaehlerId);
+      if (!existing) return;
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'EIGENHEIM_ABLESUNG_GELOESCHT',
+          zusammenfassung: `Ablesung (${wert} ${existing.einheit} am ${datum}) bei ${existing.bezeichnung} gelöscht`,
+        },
+        (prev) => ({
+          ...prev,
+          eigenheim_zaehler: prev.eigenheim_zaehler.map((z) => {
+            if (z.id !== zaehlerId) return z;
+            let removed = false;
+            const nextHist = z.historie.filter((h) => {
+              if (!removed && h.datum === datum && h.wert === wert) {
+                removed = true;
+                return false;
+              }
+              return true;
+            });
+            const latest = [...nextHist].sort((a, b) => b.datum.localeCompare(a.datum))[0];
+            return {
+              ...z,
+              historie: nextHist,
+              aktueller_stand: latest ? latest.wert : z.aktueller_stand,
+              aktueller_nebenwert: latest ? latest.wert_neben : z.aktueller_nebenwert,
+              ablesedatum: latest ? latest.datum : z.ablesedatum,
+            };
+          }),
+        })
+      );
+      showToast('Ablesung gelöscht', 'gold');
+    },
+    [commitMutation, showToast]
+  );
+
+  const updateEigenheimSteuerBeleg = useCallback(
+    (belegId: string, patch: Partial<EigenheimSteuerBeleg>) => {
+      const existing = dataRef.current.eigenheim_steuer.find((b) => b.beleg_id === belegId);
+      if (!existing) return;
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'EIGENHEIM_STEUER_AKTUALISIERT',
+          zusammenfassung: `Eigenheim-Beleg „${patch.bezeichnung || existing.bezeichnung}“ aktualisiert`,
+        },
+        (prev) => ({
+          ...prev,
+          eigenheim_steuer: prev.eigenheim_steuer.map((b) =>
+            b.beleg_id === belegId ? { ...b, ...patch } : b
+          ),
+        })
+      );
+      showToast('Eigenheim-Beleg gespeichert', 'emerald');
+    },
+    [commitMutation, showToast]
+  );
+
+  const deleteEigenheimSteuerBeleg = useCallback(
+    (belegId: string) => {
+      const existing = dataRef.current.eigenheim_steuer.find((b) => b.beleg_id === belegId);
+      if (!existing) return;
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'EIGENHEIM_STEUER_GELOESCHT',
+          zusammenfassung: `Eigenheim-Beleg „${existing.bezeichnung}“ gelöscht`,
+        },
+        (prev) => ({
+          ...prev,
+          eigenheim_steuer: prev.eigenheim_steuer.filter((b) => b.beleg_id !== belegId),
+        })
+      );
+      showToast('Eigenheim-Beleg gelöscht', 'gold');
+    },
+    [commitMutation, showToast]
+  );
+
   const loadDemoData = useCallback(() => {
     dataRef.current = SEED_DATA_STATE;
     setData(SEED_DATA_STATE);
@@ -2381,24 +2833,43 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
         pullFromSheets,
         addWohnung,
         updateWohnung,
+        deleteWohnung,
         addMieter,
+        updateMieter,
+        deleteMieter,
         updateMieterNkVorauszahlung,
         addKontakt,
+        updateKontakt,
+        deleteKontakt,
         addAktivitaet,
+        updateAktivitaet,
+        deleteAktivitaet,
         toggleAktivitaetStatus,
         bookAnalyzedDocument,
+        updateDokument,
+        deleteDokument,
         upsertNkAbrechnung,
+        deleteNkAbrechnung,
         finalizeNkAbrechnung,
         addSteuerBeleg,
+        updateSteuerBeleg,
+        deleteSteuerBeleg,
         addStromzaehler,
         updateStromzaehler,
+        deleteStromzaehler,
+        deleteZaehlerAblesung,
         exchangeStromzaehler,
         recordZaehlerAblesung,
         addEigenheimZaehler,
+        updateEigenheimZaehler,
+        deleteEigenheimZaehler,
+        deleteEigenheimAblesung,
         recordEigenheimAblesung,
         addOelBetankung,
         addOelKalibrierung,
         addEigenheimSteuerBeleg,
+        updateEigenheimSteuerBeleg,
+        deleteEigenheimSteuerBeleg,
         addKiRegel,
         toggleKiRegel,
         deleteKiRegel,

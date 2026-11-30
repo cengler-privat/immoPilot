@@ -15,11 +15,13 @@ import {
   Loader2,
   Lock,
   MapPin,
+  Pencil,
   Plus,
   RefreshCw,
   SlidersHorizontal,
   Sparkles,
   Sun,
+  Trash2,
   X,
   Zap,
 } from 'lucide-react';
@@ -91,13 +93,20 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
     addWohnung,
     addStromzaehler,
     updateStromzaehler,
+    deleteStromzaehler,
+    deleteZaehlerAblesung,
     exchangeStromzaehler,
     recordZaehlerAblesung,
     addEigenheimZaehler,
+    updateEigenheimZaehler,
+    deleteEigenheimZaehler,
+    deleteEigenheimAblesung,
     recordEigenheimAblesung,
     addOelBetankung,
     addOelKalibrierung,
     addEigenheimSteuerBeleg,
+    updateEigenheimSteuerBeleg,
+    deleteEigenheimSteuerBeleg,
     bookAnalyzedDocument,
     showToast,
   } = useImmo();
@@ -106,6 +115,9 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
   const [akteTarget, setAkteTarget] = useState<string | null>(null);
   const [showPinMap, setShowPinMap] = useState<Record<string, boolean>>({});
   const [cardViewMode, setCardViewMode] = useState<Record<string, 'AKTUELL' | 'LISTE'>>({});
+  const [editEhMeterId, setEditEhMeterId] = useState<string | null>(null);
+  const [editEhSteuerId, setEditEhSteuerId] = useState<string | null>(null);
+  const [editRentMeterId, setEditRentMeterId] = useState<string | null>(null);
   const [showOldMeters, setShowOldMeters] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [plausibilityWarning, setPlausibilityWarning] = useState<string | null>(null);
@@ -425,7 +437,10 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
       ablesedatum: todayIso(),
     };
 
-    if (addMode === 'TAUSCH' && exchangeOldId) {
+    if (editRentMeterId) {
+      updateStromzaehler(editRentMeterId, meterPayload);
+      setEditRentMeterId(null);
+    } else if (addMode === 'TAUSCH' && exchangeOldId) {
       const oldM = activeMeters.find((m) => m.zaehler_id === exchangeOldId);
       exchangeStromzaehler(
         exchangeOldId,
@@ -738,6 +753,33 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
                         >
                           <Gauge className="h-3.5 w-3.5 text-[#EAB308]" /> Stand
                         </button>
+                        <button
+                          type="button"
+                          title="Zähler bearbeiten"
+                          onClick={() => {
+                            setEditEhMeterId(z.id);
+                            setNewEhKat(z.kategorie);
+                            setNewEhName(z.bezeichnung);
+                            setNewEhNr(z.zaehlernummer || '');
+                            setNewEhStand(String(z.aktueller_stand));
+                            setShowNewEhMeter(true);
+                          }}
+                          className="rounded-xl border border-[#262E42] bg-[#0E121B] p-1.5 text-slate-400 hover:border-[#EAB308]/60 hover:text-[#FACC15]"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Zähler löschen"
+                          onClick={() => {
+                            if (window.confirm(`Zähler „${z.bezeichnung}“ wirklich löschen?`)) {
+                              deleteEigenheimZaehler(z.id);
+                            }
+                          }}
+                          className="rounded-xl border border-[#262E42] bg-[#0E121B] p-1.5 text-slate-400 hover:border-red-500/50 hover:text-red-400"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
                       </div>
                     </div>
 
@@ -806,30 +848,44 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
                                     </div>
                                   )}
                                 </div>
-                                <div className="tabular-nums shrink-0 text-right">
-                                  <div className="font-semibold text-white">
-                                    {h.wert.toLocaleString('de-DE')} {z.einheit}
-                                    {isOel && (
-                                      <span className="ml-1 text-[10px] text-[#FACC15]">
-                                        ({Math.round((h.wert / cap) * (z.skala_max_cm || 170))} cm)
-                                      </span>
+                                <div className="flex shrink-0 items-center gap-2">
+                                  <div className="tabular-nums text-right">
+                                    <div className="font-semibold text-white">
+                                      {h.wert.toLocaleString('de-DE')} {z.einheit}
+                                      {isOel && (
+                                        <span className="ml-1 text-[10px] text-[#FACC15]">
+                                          ({Math.round((h.wert / cap) * (z.skala_max_cm || 170))} cm)
+                                        </span>
+                                      )}
+                                    </div>
+                                    {h.wert_neben !== undefined && (
+                                      <div className="text-[10px] text-emerald-400">
+                                        2.8.0: {h.wert_neben.toLocaleString('de-DE')} {z.einheit}
+                                      </div>
+                                    )}
+                                    {diff !== undefined && diff !== 0 && (
+                                      <div
+                                        className={`text-[10px] ${
+                                          diff > 0 ? 'text-emerald-400' : 'text-amber-300'
+                                        }`}
+                                      >
+                                        {diff > 0 ? '+' : ''}
+                                        {diff.toLocaleString('de-DE')} {z.einheit}
+                                      </div>
                                     )}
                                   </div>
-                                  {h.wert_neben !== undefined && (
-                                    <div className="text-[10px] text-emerald-400">
-                                      2.8.0: {h.wert_neben.toLocaleString('de-DE')} {z.einheit}
-                                    </div>
-                                  )}
-                                  {diff !== undefined && diff !== 0 && (
-                                    <div
-                                      className={`text-[10px] ${
-                                        diff > 0 ? 'text-emerald-400' : 'text-amber-300'
-                                      }`}
-                                    >
-                                      {diff > 0 ? '+' : ''}
-                                      {diff.toLocaleString('de-DE')} {z.einheit}
-                                    </div>
-                                  )}
+                                  <button
+                                    type="button"
+                                    title="Ablesung löschen"
+                                    onClick={() => {
+                                      if (window.confirm(`Ablesung vom ${formatDateDe(h.datum)} löschen?`)) {
+                                        deleteEigenheimAblesung(z.id, h.datum, h.wert);
+                                      }
+                                    }}
+                                    className="rounded p-1 text-slate-500 hover:bg-red-500/15 hover:text-red-400"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                  </button>
                                 </div>
                               </div>
                             ));
@@ -1032,13 +1088,45 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
                         {b.anbieter && <span>· {b.anbieter}</span>}
                       </div>
                     </div>
-                    <div className="tabular-nums text-right">
-                      <div className="text-sm font-semibold text-white">
-                        {formatEur(b.gesamt_betrag)}
+                    <div className="flex shrink-0 items-center gap-2">
+                      <div className="tabular-nums text-right">
+                        <div className="text-sm font-semibold text-white">
+                          {formatEur(b.gesamt_betrag)}
+                        </div>
+                        <div className="text-[10px] text-emerald-400">
+                          Lohn § 35a: {formatEur(b.lohnanteil_betrag)}
+                        </div>
                       </div>
-                      <div className="text-[10px] text-emerald-400">
-                        Lohn § 35a: {formatEur(b.lohnanteil_betrag)}
-                      </div>
+                      <button
+                        type="button"
+                        title="Beleg bearbeiten"
+                        onClick={() => {
+                          setEditEhSteuerId(b.beleg_id);
+                          setEhStKat(b.kategorie);
+                          setEhStDatum(b.datum);
+                          setEhStBez(b.bezeichnung);
+                          setEhStAnbieter(b.anbieter || '');
+                          setEhStGesamt(String(b.gesamt_betrag));
+                          setEhStLohn(String(b.lohnanteil_betrag));
+                          setEhStUeberwiesen(b.ueberwiesen);
+                          setShowEhSteuerModal(true);
+                        }}
+                        className="rounded-lg p-1 text-slate-400 hover:bg-[#262E42] hover:text-[#FACC15]"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Beleg löschen"
+                        onClick={() => {
+                          if (window.confirm(`Beleg „${b.bezeichnung}“ wirklich löschen?`)) {
+                            deleteEigenheimSteuerBeleg(b.beleg_id);
+                          }
+                        }}
+                        className="rounded-lg p-1 text-slate-400 hover:bg-red-500/15 hover:text-red-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   </div>
                 ))}
@@ -1178,6 +1266,39 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
                       >
                         <Gauge className="h-3.5 w-3.5 text-[#EAB308]" /> Ablesen
                       </button>
+                      <button
+                        type="button"
+                        title="Zähler bearbeiten"
+                        onClick={() => {
+                          setEditRentMeterId(z.zaehler_id);
+                          setAddMode('NEU');
+                          setZWhgId(z.wohnung_id);
+                          setZNr(z.zaehlernummer);
+                          setZTyp(z.typ);
+                          setZPin(z.pin || '');
+                          setZHt(z.letzter_stand_ht !== undefined ? String(z.letzter_stand_ht) : '');
+                          setZNt(z.letzter_stand_nt !== undefined ? String(z.letzter_stand_nt) : '');
+                          setZGesamt(
+                            z.letzter_stand_gesamt !== undefined ? String(z.letzter_stand_gesamt) : ''
+                          );
+                          setShowAddModal(true);
+                        }}
+                        className="rounded-xl border border-[#262E42] bg-[#0E121B] p-1.5 text-slate-400 hover:border-[#EAB308]/60 hover:text-[#FACC15]"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Zähler löschen"
+                        onClick={() => {
+                          if (window.confirm(`Zähler „${z.zaehlernummer}“ wirklich löschen?`)) {
+                            deleteStromzaehler(z.zaehler_id);
+                          }
+                        }}
+                        className="rounded-xl border border-[#262E42] bg-[#0E121B] p-1.5 text-slate-400 hover:border-red-500/50 hover:text-red-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   </div>
 
@@ -1238,19 +1359,37 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
                                   </div>
                                 )}
                               </div>
-                              <div className="tabular-nums shrink-0 text-right font-semibold text-white">
-                                {h.stand_ht !== undefined || h.stand_nt !== undefined ? (
-                                  <div>
-                                    HT {h.stand_ht?.toLocaleString('de-DE') ?? '–'} / NT{' '}
-                                    {h.stand_nt?.toLocaleString('de-DE') ?? '–'} {unit}
-                                  </div>
-                                ) : (
-                                  <div>
-                                    {h.stand_gesamt !== undefined
-                                      ? `${h.stand_gesamt.toLocaleString('de-DE')} ${unit}`
-                                      : '–'}
-                                  </div>
-                                )}
+                              <div className="flex shrink-0 items-center gap-2">
+                                <div className="tabular-nums text-right font-semibold text-white">
+                                  {h.stand_ht !== undefined || h.stand_nt !== undefined ? (
+                                    <div>
+                                      HT {h.stand_ht?.toLocaleString('de-DE') ?? '–'} / NT{' '}
+                                      {h.stand_nt?.toLocaleString('de-DE') ?? '–'} {unit}
+                                    </div>
+                                  ) : (
+                                    <div>
+                                      {h.stand_gesamt !== undefined
+                                        ? `${h.stand_gesamt.toLocaleString('de-DE')} ${unit}`
+                                        : '–'}
+                                    </div>
+                                  )}
+                                </div>
+                                <button
+                                  type="button"
+                                  title="Ablesung löschen"
+                                  onClick={() => {
+                                    if (window.confirm(`Ablesung vom ${formatDateDe(h.datum)} löschen?`)) {
+                                      deleteZaehlerAblesung(
+                                        z.zaehler_id,
+                                        h.datum,
+                                        h.stand_gesamt ?? h.stand_ht
+                                      );
+                                    }
+                                  }}
+                                  className="rounded p-1 text-slate-500 hover:bg-red-500/15 hover:text-red-400"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
                               </div>
                             </div>
                           ))
@@ -1766,15 +1905,27 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
             onSubmit={(e) => {
               e.preventDefault();
               if (!newEhName.trim()) return;
-              addEigenheimZaehler({
-                kategorie: newEhKat,
-                bezeichnung: newEhName.trim(),
-                zaehlernummer: newEhNr.trim() || undefined,
-                einheit: newEhKat === 'WASSER' ? 'm³' : newEhKat === 'OELTANK' ? 'L' : 'kWh',
-                aktueller_stand: Number(newEhStand.replace(',', '.')) || 0,
-                kapazitaet_liter: newEhKat === 'OELTANK' ? 7000 : undefined,
-                ablesedatum: todayIso(),
-              });
+              if (editEhMeterId) {
+                updateEigenheimZaehler(editEhMeterId, {
+                  kategorie: newEhKat,
+                  bezeichnung: newEhName.trim(),
+                  zaehlernummer: newEhNr.trim() || undefined,
+                  einheit: newEhKat === 'WASSER' ? 'm³' : newEhKat === 'OELTANK' ? 'L' : 'kWh',
+                  aktueller_stand: Number(newEhStand.replace(',', '.')) || 0,
+                });
+                setEditEhMeterId(null);
+              } else {
+                addEigenheimZaehler({
+                  kategorie: newEhKat,
+                  bezeichnung: newEhName.trim(),
+                  zaehlernummer: newEhNr.trim() || undefined,
+                  einheit: newEhKat === 'WASSER' ? 'm³' : newEhKat === 'OELTANK' ? 'L' : 'kWh',
+                  aktueller_stand: Number(newEhStand.replace(',', '.')) || 0,
+                  kapazitaet_liter: newEhKat === 'OELTANK' ? 7000 : undefined,
+                  skala_max_cm: newEhKat === 'OELTANK' ? 170 : undefined,
+                  ablesedatum: todayIso(),
+                });
+              }
               setShowNewEhMeter(false);
               setNewEhName('');
               setNewEhNr('');
@@ -1852,7 +2003,7 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
               if (!ehStBez.trim()) return;
               const gesamt = Number(ehStGesamt.replace(',', '.')) || 0;
               const lohn = ehStLohn.trim() ? Number(ehStLohn.replace(',', '.')) || 0 : gesamt;
-              addEigenheimSteuerBeleg({
+              const ehStPayload = {
                 steuerjahr: ehSteuerJahr,
                 datum: ehStDatum,
                 kategorie: ehStKat,
@@ -1862,7 +2013,13 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
                 lohnanteil_betrag: lohn,
                 material_betrag: Math.max(0, Math.round((gesamt - lohn) * 100) / 100),
                 ueberwiesen: ehStUeberwiesen,
-              });
+              };
+              if (editEhSteuerId) {
+                updateEigenheimSteuerBeleg(editEhSteuerId, ehStPayload);
+                setEditEhSteuerId(null);
+              } else {
+                addEigenheimSteuerBeleg(ehStPayload);
+              }
               setShowEhSteuerModal(false);
               setEhStBez('');
               setEhStAnbieter('');

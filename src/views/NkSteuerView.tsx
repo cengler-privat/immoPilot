@@ -9,6 +9,7 @@ import {
   FileCheck2,
   Loader2,
   Lock,
+  Pencil,
   Plus,
   Printer,
   ShieldAlert,
@@ -48,11 +49,14 @@ export function NkSteuerView({ onOpenSettings }: NkSteuerViewProps) {
     upsertNkAbrechnung,
     finalizeNkAbrechnung,
     addSteuerBeleg,
+    updateSteuerBeleg,
+    deleteSteuerBeleg,
     bookAnalyzedDocument,
     showToast,
   } = useImmo();
   const [subTab, setSubTab] = useState<'NK' | 'STEUER' | 'RENDITE'>('NK');
   const [finalizing, setFinalizing] = useState(false);
+  const [editSteuerId, setEditSteuerId] = useState<string | null>(null);
 
   // Strikt nur MIETE-Objekte für NK, Anlage V & Rendite
   const mietWohnungen = useMemo(
@@ -450,7 +454,7 @@ export function NkSteuerView({ onOpenSettings }: NkSteuerViewProps) {
   const handleAddSteuerBeleg = (e: React.FormEvent) => {
     e.preventDefault();
     if (!stBez.trim()) return;
-    addSteuerBeleg({
+    const payload = {
       steuerjahr: steuerJahr,
       eigentuemer: stOwner,
       wohnung_id: stWhgId,
@@ -459,7 +463,13 @@ export function NkSteuerView({ onOpenSettings }: NkSteuerViewProps) {
       datum: stDatum,
       betrag: Number(stBetrag.replace(',', '.')) || 0,
       abzugsfaehig: stAbzug,
-    });
+    };
+    if (editSteuerId) {
+      updateSteuerBeleg(editSteuerId, payload);
+      setEditSteuerId(null);
+    } else {
+      addSteuerBeleg(payload);
+    }
     setShowSteuerModal(false);
     setStBez('');
     setStBetrag('');
@@ -1108,12 +1118,44 @@ export function NkSteuerView({ onOpenSettings }: NkSteuerViewProps) {
                         <span>· {b.kategorie}</span>
                       </div>
                     </div>
-                    <div
-                      className={`tabular-nums text-sm font-semibold ${
-                        b.abzugsfaehig ? 'text-white' : 'text-amber-400 line-through decoration-amber-400/60'
-                      }`}
-                    >
-                      {formatEur(b.betrag)}
+                    <div className="flex shrink-0 items-center gap-2">
+                      <div
+                        className={`tabular-nums text-sm font-semibold ${
+                          b.abzugsfaehig ? 'text-white' : 'text-amber-400 line-through decoration-amber-400/60'
+                        }`}
+                      >
+                        {formatEur(b.betrag)}
+                      </div>
+                      <button
+                        type="button"
+                        title="Beleg bearbeiten"
+                        onClick={() => {
+                          setEditSteuerId(b.beleg_id);
+                          setStOwner(b.eigentuemer);
+                          setStWhgId(b.wohnung_id);
+                          setStKat(b.kategorie);
+                          setStBez(b.bezeichnung);
+                          setStDatum(b.datum);
+                          setStBetrag(String(b.betrag));
+                          setStAbzug(b.abzugsfaehig);
+                          setShowSteuerModal(true);
+                        }}
+                        className="rounded-lg p-1 text-slate-400 hover:bg-[#262E42] hover:text-[#FACC15]"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Beleg löschen"
+                        onClick={() => {
+                          if (window.confirm(`Steuerbeleg „${b.bezeichnung}“ wirklich löschen?`)) {
+                            deleteSteuerBeleg(b.beleg_id);
+                          }
+                        }}
+                        className="rounded-lg p-1 text-slate-400 hover:bg-red-500/15 hover:text-red-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   </div>
                 ))}

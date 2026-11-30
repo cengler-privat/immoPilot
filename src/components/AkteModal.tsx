@@ -1,18 +1,33 @@
 import React, { useState } from 'react';
 import {
   Building2,
+  Check,
   CheckCircle2,
   Clock,
   ExternalLink,
   FileText,
   FolderOpen,
   Image as ImageIcon,
+  Pencil,
+  Trash2,
   X,
 } from 'lucide-react';
 import { useImmo } from '../store/useImmoStore';
-import type { Dokument } from '../types/immo';
+import type { Dokument, DokumentTyp } from '../types/immo';
 import { formatDateDe, formatEur, getWohnungLabel } from '../utils/format';
 import { DocumentPreviewModal } from './DocumentPreviewModal';
+
+const DOC_TYP_OPTIONS: Array<{ id: DokumentTyp; label: string }> = [
+  { id: 'STROMZAEHLER', label: 'Stromzähler' },
+  { id: 'WASSERZAEHLER', label: 'Wasserzähler' },
+  { id: 'OELSTAND', label: 'Ölstand' },
+  { id: 'HV_ABRECHNUNG', label: 'HV-Abrechnung' },
+  { id: 'STEUERBELEG', label: 'Steuerbeleg' },
+  { id: 'HANDWERKER', label: 'Handwerker' },
+  { id: 'MIETVERTRAG', label: 'Mietvertrag' },
+  { id: 'KORRESPONDENZ', label: 'Korrespondenz' },
+  { id: 'SONSTIGES', label: 'Sonstiges' },
+];
 
 interface AkteModalProps {
   wohnungId: string | null; // 'HAUS' oder konkrete wohnung_id
@@ -20,10 +35,37 @@ interface AkteModalProps {
 }
 
 export function AkteModal({ wohnungId, onClose }: AkteModalProps) {
-  const { data, toggleAktivitaetStatus } = useImmo();
+  const { data, toggleAktivitaetStatus, updateDokument, deleteDokument, deleteAktivitaet } = useImmo();
   const [previewDoc, setPreviewDoc] = useState<Dokument | null>(null);
+  const [editDocId, setEditDocId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editTyp, setEditTyp] = useState<DokumentTyp>('SONSTIGES');
+  const [editDatum, setEditDatum] = useState('');
+  const [editBetrag, setEditBetrag] = useState('');
+  const [editObj, setEditObj] = useState('');
 
   if (!wohnungId) return null;
+
+  const startEditDoc = (doc: Dokument) => {
+    setEditDocId(doc.dokument_id);
+    setEditName(doc.dateiname);
+    setEditTyp(doc.typ);
+    setEditDatum(doc.belegdatum || '');
+    setEditBetrag(doc.betrag !== undefined ? String(doc.betrag) : '');
+    setEditObj(doc.wohnung_id);
+  };
+
+  const saveEditDoc = (docId: string) => {
+    const parsedBetrag = editBetrag.trim() ? Number(editBetrag.replace(',', '.')) : undefined;
+    updateDokument(docId, {
+      dateiname: editName.trim() || 'Beleg',
+      typ: editTyp,
+      belegdatum: editDatum || undefined,
+      betrag: parsedBetrag !== undefined && Number.isFinite(parsedBetrag) ? parsedBetrag : undefined,
+      wohnung_id: editObj || wohnungId,
+    });
+    setEditDocId(null);
+  };
 
   const isHaus = wohnungId === 'HAUS';
   const isEigenheim = wohnungId === 'EIGENHEIM';
@@ -118,57 +160,151 @@ export function AkteModal({ wohnungId, onClose }: AkteModalProps) {
                   {docs.map((doc) => (
                     <div
                       key={doc.dokument_id}
-                      onClick={() => setPreviewDoc(doc)}
-                      className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[#262E42] bg-[#0E121B] p-3 transition hover:border-[#EAB308]/50"
+                      className="rounded-xl border border-[#262E42] bg-[#0E121B] p-3 transition hover:border-[#EAB308]/50"
                     >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#141925] text-[#EAB308]">
-                          {doc.mime_type.startsWith('image/') ? (
-                            <ImageIcon className="h-4 w-4" />
-                          ) : (
-                            <FileText className="h-4 w-4" />
-                          )}
-                        </span>
-                        <div className="min-w-0">
-                          <div className="truncate text-xs font-medium text-white">{doc.dateiname}</div>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
-                            <span
-                              className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                                doc.typ === 'WASSERZAEHLER'
-                                  ? 'bg-sky-500/15 text-sky-300'
-                                  : doc.typ === 'OELSTAND'
-                                    ? 'bg-amber-500/15 text-amber-300'
-                                    : 'bg-[#141925] text-[#FACC15]'
-                              }`}
+                      {editDocId === doc.dokument_id ? (
+                        <div className="space-y-2 text-xs">
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            <input
+                              value={editName}
+                              onChange={(e) => setEditName(e.target.value)}
+                              placeholder="Dateiname / Titel"
+                              className="sm:col-span-2 rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-white focus:border-[#EAB308] focus:outline-none"
+                            />
+                            <select
+                              value={editTyp}
+                              onChange={(e) => setEditTyp(e.target.value as DokumentTyp)}
+                              className="rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-white"
                             >
-                              {doc.typ === 'STROMZAEHLER'
-                                ? 'Stromzähler'
-                                : doc.typ === 'WASSERZAEHLER'
-                                  ? 'Wasserzähler'
-                                  : doc.typ === 'OELSTAND'
-                                    ? 'Ölstand'
-                                    : doc.typ}
+                              {DOC_TYP_OPTIONS.map((o) => (
+                                <option key={o.id} value={o.id}>
+                                  {o.label}
+                                </option>
+                              ))}
+                            </select>
+                            <select
+                              value={editObj}
+                              onChange={(e) => setEditObj(e.target.value)}
+                              className="rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-white"
+                            >
+                              <option value="HAUS">Gesamthaus (HAUS)</option>
+                              <option value="EIGENHEIM">Eigenheim (Privat)</option>
+                              {data.wohnungen.map((w) => (
+                                <option key={w.wohnung_id} value={w.wohnung_id}>
+                                  Whg {w.wohnungs_nr} · {w.lage}
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              type="date"
+                              value={editDatum}
+                              onChange={(e) => setEditDatum(e.target.value)}
+                              className="rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-white"
+                            />
+                            <input
+                              inputMode="decimal"
+                              value={editBetrag}
+                              onChange={(e) => setEditBetrag(e.target.value)}
+                              placeholder="Betrag (€, optional)"
+                              className="rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-white"
+                            />
+                          </div>
+                          <div className="flex justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setEditDocId(null)}
+                              className="rounded-lg border border-[#262E42] px-2.5 py-1 text-[11px] text-slate-300"
+                            >
+                              Abbrechen
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => saveEditDoc(doc.dokument_id)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#EAB308] px-2.5 py-1 text-[11px] font-semibold text-[#090B10]"
+                            >
+                              <Check className="h-3 w-3" /> Speichern
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div
+                          onClick={() => setPreviewDoc(doc)}
+                          className="flex cursor-pointer items-center justify-between gap-2"
+                        >
+                          <div className="flex min-w-0 items-center gap-3">
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#141925] text-[#EAB308]">
+                              {doc.mime_type.startsWith('image/') ? (
+                                <ImageIcon className="h-4 w-4" />
+                              ) : (
+                                <FileText className="h-4 w-4" />
+                              )}
                             </span>
-                            <span>{formatDateDe(doc.belegdatum)}</span>
-                            {doc.betrag !== undefined && (
-                              <span className="tabular-nums font-medium text-slate-200">
-                                · {formatEur(doc.betrag)}
-                              </span>
+                            <div className="min-w-0">
+                              <div className="truncate text-xs font-medium text-white">{doc.dateiname}</div>
+                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+                                <span
+                                  className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                    doc.typ === 'WASSERZAEHLER'
+                                      ? 'bg-sky-500/15 text-sky-300'
+                                      : doc.typ === 'OELSTAND'
+                                        ? 'bg-amber-500/15 text-amber-300'
+                                        : 'bg-[#141925] text-[#FACC15]'
+                                  }`}
+                                >
+                                  {doc.typ === 'STROMZAEHLER'
+                                    ? 'Stromzähler'
+                                    : doc.typ === 'WASSERZAEHLER'
+                                      ? 'Wasserzähler'
+                                      : doc.typ === 'OELSTAND'
+                                        ? 'Ölstand'
+                                        : doc.typ}
+                                </span>
+                                <span>{formatDateDe(doc.belegdatum)}</span>
+                                {doc.betrag !== undefined && doc.betrag > 0 && (
+                                  <span className="tabular-nums font-medium text-slate-200">
+                                    · {formatEur(doc.betrag)}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                          <div
+                            className="flex shrink-0 items-center gap-1"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => startEditDoc(doc)}
+                              title="Beleg bearbeiten"
+                              className="rounded-lg p-1.5 text-slate-400 hover:bg-[#262E42] hover:text-[#FACC15]"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (window.confirm(`Beleg „${doc.dateiname}“ wirklich löschen?`)) {
+                                  deleteDokument(doc.dokument_id);
+                                }
+                              }}
+                              title="Beleg löschen"
+                              className="rounded-lg p-1.5 text-slate-400 hover:bg-red-500/15 hover:text-red-400"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                            {doc.drive_url && (
+                              <a
+                                href={doc.drive_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="rounded-lg p-1.5 text-slate-400 hover:bg-[#262E42] hover:text-[#FACC15]"
+                                title="In Google Drive öffnen"
+                              >
+                                <ExternalLink className="h-3.5 w-3.5" />
+                              </a>
                             )}
                           </div>
                         </div>
-                      </div>
-                      {doc.drive_url && (
-                        <a
-                          href={doc.drive_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-[#262E42] hover:text-[#FACC15]"
-                          title="In Google Drive öffnen"
-                        >
-                          <ExternalLink className="h-4 w-4" />
-                        </a>
                       )}
                     </div>
                   ))}
@@ -202,22 +338,36 @@ export function AkteModal({ wohnungId, onClose }: AkteModalProps) {
                           </div>
                           {a.notiz && <p className="mt-1 text-[11px] text-slate-500">{a.notiz}</p>}
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => toggleAktivitaetStatus(a.aktivitaet_id)}
-                          className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-semibold transition ${
-                            a.status === 'ERLEDIGT'
-                              ? 'bg-emerald-500/15 text-emerald-400'
-                              : 'bg-red-500/15 text-red-400'
-                          }`}
-                        >
-                          {a.status === 'ERLEDIGT' ? (
-                            <CheckCircle2 className="h-3 w-3" />
-                          ) : (
-                            <Clock className="h-3 w-3" />
-                          )}
-                          {a.status}
-                        </button>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => toggleAktivitaetStatus(a.aktivitaet_id)}
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-semibold transition ${
+                              a.status === 'ERLEDIGT'
+                                ? 'bg-emerald-500/15 text-emerald-400'
+                                : 'bg-red-500/15 text-red-400'
+                            }`}
+                          >
+                            {a.status === 'ERLEDIGT' ? (
+                              <CheckCircle2 className="h-3 w-3" />
+                            ) : (
+                              <Clock className="h-3 w-3" />
+                            )}
+                            {a.status}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (window.confirm(`Vorgang „${a.betreff}“ wirklich löschen?`)) {
+                                deleteAktivitaet(a.aktivitaet_id);
+                              }
+                            }}
+                            title="Vorgang löschen"
+                            className="rounded-lg p-1 text-slate-400 hover:bg-red-500/15 hover:text-red-400"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </div>
                     );
                   })}
