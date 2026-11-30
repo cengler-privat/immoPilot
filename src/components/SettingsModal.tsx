@@ -314,47 +314,100 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
               </div>
             )}
 
-            {/* 1-Klick-Kontroll-Links & Apps Script Onboarding */}
-            <div className="flex flex-wrap gap-2 border-t border-[#262E42] pt-2.5">
-              {settings.spreadsheetUrl && (
-                <a
-                  href={settings.spreadsheetUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20"
+            {/* 1-Klick-Kontroll-Links (DB-Sheet & Drive-Archiv) + Apps Script Onboarding */}
+            <div className="space-y-2.5 border-t border-[#262E42] pt-2.5">
+              <div className="flex flex-wrap gap-2">
+                {settings.spreadsheetUrl.trim() ? (
+                  <a
+                    href={settings.spreadsheetUrl.trim()}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/25"
+                  >
+                    <Table2 className="h-3.5 w-3.5" />
+                    DB-Sheet öffnen
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={testing || !settings.googleAppsScriptUrl.trim()}
+                    onClick={() => void handleTest()}
+                    title="Klicke zum automatischen Abrufen vom Apps Script oder trage den Link unten ein"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-emerald-500/40 bg-emerald-500/5 px-2.5 py-1.5 text-[11px] font-medium text-emerald-300/80 hover:bg-emerald-500/15 disabled:opacity-40"
+                  >
+                    <Table2 className="h-3.5 w-3.5" />
+                    DB-Sheet Link ermitteln
+                  </button>
+                )}
+
+                {settings.driveFolderUrl.trim() ? (
+                  <a
+                    href={settings.driveFolderUrl.trim()}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#EAB308]/40 bg-[#EAB308]/15 px-2.5 py-1.5 text-[11px] font-medium text-[#FACC15] hover:bg-[#EAB308]/25"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    Drive-Archiv öffnen
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={testing || !settings.googleAppsScriptUrl.trim()}
+                    onClick={() => void handleTest()}
+                    title="Klicke zum automatischen Abrufen vom Apps Script oder trage den Link unten ein"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-[#EAB308]/40 bg-[#EAB308]/5 px-2.5 py-1.5 text-[11px] font-medium text-[#FACC15]/80 hover:bg-[#EAB308]/15 disabled:opacity-40"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    Drive-Archiv Link ermitteln
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(appsScriptSource);
+                      showToast('Apps-Script-Code (Code.gs) kopiert', 'emerald');
+                    } catch {
+                      showToast('Kopieren fehlgeschlagen', 'red');
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-[#EAB308]/50"
                 >
-                  <Table2 className="h-3.5 w-3.5" />
-                  Google Sheet öffnen
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-              )}
-              {settings.driveFolderUrl && (
-                <a
-                  href={settings.driveFolderUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#EAB308]/35 bg-[#EAB308]/10 px-2.5 py-1.5 text-[11px] font-medium text-[#FACC15] hover:bg-[#EAB308]/20"
-                >
-                  <FolderOpen className="h-3.5 w-3.5" />
-                  Drive-Archiv öffnen
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-              )}
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(appsScriptSource);
-                    showToast('Apps-Script-Code (Code.gs) kopiert', 'emerald');
-                  } catch {
-                    showToast('Kopieren fehlgeschlagen', 'red');
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-[#EAB308]/50"
-              >
-                <Copy className="h-3.5 w-3.5 text-[#EAB308]" />
-                Apps-Script-Code kopieren
-              </button>
+                  <Copy className="h-3.5 w-3.5 text-[#EAB308]" />
+                  Apps-Script-Code kopieren
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[10px] text-slate-400">
+                    DB-Sheet URL (auto oder manuell)
+                  </label>
+                  <input
+                    type="url"
+                    value={settings.spreadsheetUrl}
+                    onChange={(e) => updateSettings({ spreadsheetUrl: e.target.value })}
+                    placeholder="https://docs.google.com/spreadsheets/d/..."
+                    className="w-full rounded-xl border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-[11px] text-white placeholder:text-slate-600 focus:border-[#EAB308] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] text-slate-400">
+                    Drive-Archiv-Ordner URL (auto oder manuell)
+                  </label>
+                  <input
+                    type="url"
+                    value={settings.driveFolderUrl}
+                    onChange={(e) => updateSettings({ driveFolderUrl: e.target.value })}
+                    placeholder="https://drive.google.com/drive/folders/..."
+                    className="w-full rounded-xl border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-[11px] text-white placeholder:text-slate-600 focus:border-[#EAB308] focus:outline-none"
+                  />
+                </div>
+              </div>
             </div>
           </section>
 
