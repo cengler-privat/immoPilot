@@ -145,7 +145,14 @@ async function discoverGeminiModels(apiKey) {
       .sort(sortByVersion)
       .slice(0, 1);
 
-    const merged = Array.from(new Set([...flash, ...lite, ...pro]));
+    // Diverse Reihenfolge: abwechselnd Flash & Flash-Lite (schnellstes Failover & getrennte Quotas)
+    const interleaved = [];
+    const maxLen = Math.max(flash.length, lite.length);
+    for (let i = 0; i < maxLen; i += 1) {
+      if (flash[i]) interleaved.push(flash[i]);
+      if (lite[i]) interleaved.push(lite[i]);
+    }
+    const merged = Array.from(new Set([...interleaved, ...pro]));
     if (merged.length > 0) {
       cachedModels = merged;
       cachedModelsAt = Date.now();
@@ -230,11 +237,12 @@ async function callGeminiModel(apiKey, model, parts, opts) {
 async function runGeminiFailover(apiKey, parts, jsonMode, responseSchema, traceId) {
   const failoverStartedAt = Date.now();
   const hasMedia = parts.some((p) => p && typeof p === 'object' && 'inline_data' in p);
-  const perModelTimeoutMs = hasMedia ? 14000 : 10000;
-  const maxTotalBudgetMs = 29000;
+  const perModelTimeoutMs = hasMedia ? 12000 : 9000;
+  const maxTotalBudgetMs = 34000;
   const models = await discoverGeminiModels(apiKey);
-  const candidates = models.slice(0, 4);
+  const candidates = models.slice(0, 5);
   const tried = [];
+  const attemptNotes = [];
   let lastError = 'Kein verfügbares Gemini-Modell gefunden.';
   let lastStatus = 502;
   let lastModel = candidates[0] || 'unknown';
@@ -251,12 +259,13 @@ async function runGeminiFailover(apiKey, parts, jsonMode, responseSchema, traceI
 
   for (const model of candidates) {
     const remainingBudget = maxTotalBudgetMs - (Date.now() - failoverStartedAt);
-    if (remainingBudget < 4000) {
-      lastError = `Gesamt-Zeitbudget im Worker erreicht nach [${tried.join(', ')}]`;
+    if (remainingBudget < 3500) {
       lastStatus = 504;
+      lastError = `Zeitbudget erreicht (${attemptNotes.join(' | ')})`;
       break;
     }
     const timeoutMs = Math.min(perModelTimeoutMs, remainingBudget);
+    const attemptStart = Date.now();
     tried.push(model);
     lastModel = model;
     try {
@@ -280,15 +289,17 @@ async function runGeminiFailover(apiKey, parts, jsonMode, responseSchema, traceI
             rawPreview: lastRawPreview.slice(0, 260),
           })
         );
+        const retryBudget = Math.max(3000, maxTotalBudgetMs - (Date.now() - failoverStartedAt));
         res = await callGeminiModel(apiKey, model, parts, {
           jsonMode,
           responseSchema: undefined,
           includeThinkingConfig: false,
-          timeoutMs,
+          timeoutMs: Math.min(timeoutMs, retryBudget),
         });
       }
 
       lastStatus = res.status;
+      const attemptMs = Date.now() - attemptStart;
 
       if (res.ok) {
         const data = await res.json();
@@ -305,6 +316,7 @@ async function runGeminiFailover(apiKey, parts, jsonMode, responseSchema, traceI
           };
         }
         lastError = `Leere Antwort von ${model}`;
+        attemptNotes.push(`${model}: empty (${attemptMs}ms)`);
         lastRawPreview = JSON.stringify(data).slice(0, 500);
         continue;
       }
@@ -312,12 +324,14 @@ async function runGeminiFailover(apiKey, parts, jsonMode, responseSchema, traceI
       const errText = await res.text().catch(() => '');
       lastRawPreview = errText.slice(0, 500);
       lastError = `${model} (HTTP ${res.status}): ${errText.slice(0, 180)}`;
+      attemptNotes.push(`${model}: HTTP ${res.status} (${attemptMs}ms)`);
       console.error(
         JSON.stringify({
           traceId,
           event: 'gemini_error',
           model,
           status: res.status,
+          attemptMs,
           rawPreview: lastRawPreview.slice(0, 260),
         })
       );
@@ -327,17 +341,22 @@ async function runGeminiFailover(apiKey, parts, jsonMode, responseSchema, traceI
       }
       break;
     } catch (err) {
+      const attemptMs = Date.now() - attemptStart;
       lastStatus = 504;
-      lastError = `${model}: ${err instanceof Error ? err.message : String(err)}`;
-      lastRawPreview = lastError.slice(0, 500);
-      console.error(JSON.stringify({ traceId, event: 'gemini_exception', model, error: lastError }));
+      const errName = err instanceof Error ? err.message : String(err);
+      lastError = `${model}: ${errName}`;
+      attemptNotes.push(`${model}: timeout/err (${attemptMs}ms)`);
+      lastRawPreview = `${attemptNotes.join(' | ')} :: ${errName}`.slice(0, 500);
+      console.error(
+        JSON.stringify({ traceId, event: 'gemini_exception', model, attemptMs, error: lastError })
+      );
       continue;
     }
   }
 
   return {
     ok: false,
-    error: `${lastError} [Getestet: ${tried.join(', ')}]`,
+    error: `${lastError} [Verlauf: ${attemptNotes.join(' → ')}]`,
     model: lastModel,
     geminiStatus: lastStatus,
     rawPreview: lastRawPreview || lastError.slice(0, 500),
