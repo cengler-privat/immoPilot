@@ -56,7 +56,50 @@ declare global {
   }
 }
 
-const cachedTokens: Partial<Record<GooglePickerMode, { token: string; expiresAt: number }>> = {};
+const TOKEN_STORAGE_PREFIX = 'immopilot_gp_token_';
+const AUTHED_STORAGE_PREFIX = 'immopilot_gp_authed_';
+
+interface CachedTokenEntry {
+  token: string;
+  expiresAt: number;
+}
+
+const cachedTokens: Partial<Record<GooglePickerMode, CachedTokenEntry>> = {};
+
+function readPersistedToken(mode: GooglePickerMode): CachedTokenEntry | undefined {
+  if (cachedTokens[mode]) return cachedTokens[mode];
+  try {
+    const raw = window.localStorage.getItem(`${TOKEN_STORAGE_PREFIX}${mode}`);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as Partial<CachedTokenEntry>;
+    if (typeof parsed.token === 'string' && typeof parsed.expiresAt === 'number') {
+      const entry: CachedTokenEntry = { token: parsed.token, expiresAt: parsed.expiresAt };
+      cachedTokens[mode] = entry;
+      return entry;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return undefined;
+}
+
+function writePersistedToken(mode: GooglePickerMode, entry: CachedTokenEntry): void {
+  cachedTokens[mode] = entry;
+  try {
+    window.localStorage.setItem(`${TOKEN_STORAGE_PREFIX}${mode}`, JSON.stringify(entry));
+    window.localStorage.setItem(`${AUTHED_STORAGE_PREFIX}${mode}`, '1');
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function hasPreviouslyAuthorized(mode: GooglePickerMode): boolean {
+  try {
+    return window.localStorage.getItem(`${AUTHED_STORAGE_PREFIX}${mode}`) === '1';
+  } catch {
+    return false;
+  }
+}
 
 function loadExternalScript(src: string): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -93,38 +136,56 @@ async function ensureDrivePickerScripts(): Promise<void> {
 }
 
 async function getOAuthToken(clientId: string, mode: GooglePickerMode): Promise<string> {
-  const existing = cachedTokens[mode];
+  const existing = readPersistedToken(mode);
   if (existing && Date.now() < existing.expiresAt) {
     return existing.token;
   }
-  return new Promise<string>((resolve, reject) => {
-    const oauth2 = window.google?.accounts?.oauth2;
-    if (!oauth2) {
-      reject(new Error('Google Identity Services nicht geladen.'));
-      return;
-    }
-    const scope =
-      mode === 'PHOTOS'
-        ? 'https://www.googleapis.com/auth/photospicker.mediaitems.readonly'
-        : 'https://www.googleapis.com/auth/drive.readonly';
 
-    const client = oauth2.initTokenClient({
-      client_id: clientId,
-      scope,
-      callback: (resp) => {
-        if (resp.error || !resp.access_token) {
-          reject(new Error(resp.error || 'Google Anmeldung abgebrochen.'));
-          return;
-        }
-        cachedTokens[mode] = {
-          token: resp.access_token,
-          expiresAt: Date.now() + 45 * 60 * 1000,
-        };
-        resolve(resp.access_token);
-      },
+  const requestWithPrompt = (promptValue: string) =>
+    new Promise<string>((resolve, reject) => {
+      const oauth2 = window.google?.accounts?.oauth2;
+      if (!oauth2) {
+        reject(new Error('Google Identity Services nicht geladen.'));
+        return;
+      }
+      const scope =
+        mode === 'PHOTOS'
+          ? 'https://www.googleapis.com/auth/photospicker.mediaitems.readonly'
+          : 'https://www.googleapis.com/auth/drive.readonly';
+
+      const client = oauth2.initTokenClient({
+        client_id: clientId,
+        scope,
+        callback: (resp: { access_token?: string; expires_in?: number; error?: string }) => {
+          if (resp.error || !resp.access_token) {
+            reject(new Error(resp.error || 'Google Anmeldung abgebrochen.'));
+            return;
+          }
+          const ttlSec = typeof resp.expires_in === 'number' && resp.expires_in > 180 ? resp.expires_in - 120 : 50 * 60;
+          writePersistedToken(mode, {
+            token: resp.access_token,
+            expiresAt: Date.now() + ttlSec * 1000,
+          });
+          resolve(resp.access_token);
+        },
+      });
+      client.requestAccessToken({ prompt: promptValue });
     });
-    client.requestAccessToken({ prompt: existing ? '' : 'consent' });
-  });
+
+  // Wenn bereits einmal zugestimmt wurde: erst ohne erneuten Consent-Dialog anfordern!
+  const alreadyAuthed = Boolean(existing) || hasPreviouslyAuthorized(mode);
+  if (alreadyAuthed) {
+    try {
+      return await requestWithPrompt('');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (/consent_required|interaction_required|login_required/i.test(msg)) {
+        return requestWithPrompt('consent');
+      }
+      throw err;
+    }
+  }
+  return requestWithPrompt('consent');
 }
 
 function blobToBase64(blob: Blob): Promise<{ base64: string; dataUrl: string }> {
