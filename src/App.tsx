@@ -32,10 +32,26 @@ const NAV_ITEMS: Array<{
   { id: 'zaehler', label: 'Eigenheim & Zähler', shortLabel: 'Heim/Zähler', icon: Zap },
 ];
 
+function formatShortTimestamp(iso?: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yy = String(d.getFullYear()).slice(-2);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const min = String(d.getMinutes()).padStart(2, '0');
+  return `${dd}.${mm}.${yy} ${hh}:${min}`;
+}
+
 function AppShell() {
-  const { syncState, isOnline, toast, syncNow } = useImmo();
+  const { data, syncState, lastSyncedAt, isOnline, toast, syncNow } = useImmo();
   const [activeTab, setActiveTab] = useState<TabId>('hub');
   const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const lastChangeLabel = formatShortTimestamp(
+    data.ki_protokoll[0]?.zeitstempel || lastSyncedAt
+  );
 
   const renderSyncBadge = () => {
     if (!isOnline || syncState === 'OFFLINE_QUEUED') {
@@ -66,8 +82,10 @@ function AppShell() {
           title="Jetzt mit Google Sheets synchronisieren"
           className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20"
         >
-          <Cloud className="h-3 w-3" />
-          <span>Sheets Sync</span>
+          <Cloud className="h-3 w-3 shrink-0" />
+          <span className="tabular-nums whitespace-nowrap">
+            Sheets Sync{lastChangeLabel ? ` · ${lastChangeLabel}` : ''}
+          </span>
         </button>
       );
     }
