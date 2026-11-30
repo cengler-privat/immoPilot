@@ -30,7 +30,7 @@ import type {
   UploadedSourceFile,
   Wohnung,
 } from '../types/immo';
-import { formatDateDe, formatEur, getWohnungLabel, isMieterAktiv, todayIso } from '../utils/format';
+import { formatDateDe, formatEur, getEigentuemerLabel, getWohnungLabel, isMieterAktiv, todayIso } from '../utils/format';
 
 interface ObjekteViewProps {
   onOpenSettings: () => void;
@@ -89,11 +89,11 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
   const [whgKaufpreis, setWhgKaufpreis] = useState('');
   const [whgNr, setWhgNr] = useState('');
   const [whgEigentuemer, setWhgEigentuemer] = useState<Eigentuemer>('ICH');
-  const [whgStrasse, setWhgStrasse] = useState('Bahnhofstraße 18');
-  const [whgPlzOrt, setWhgPlzOrt] = useState('71034 Böblingen');
+  const [whgStrasse, setWhgStrasse] = useState('Carl-Spitzweg-Str. 9a');
+  const [whgPlzOrt, setWhgPlzOrt] = useState('69190 Walldorf');
   const [whgLage, setWhgLage] = useState('');
   const [whgQm, setWhgQm] = useState('65');
-  const [whgBaujahr, setWhgBaujahr] = useState('1994');
+  const [whgBaujahr, setWhgBaujahr] = useState('1980');
   const [whgMe, setWhgMe] = useState('100');
   const [whgGrundsteuer, setWhgGrundsteuer] = useState('220');
 
@@ -539,7 +539,9 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
                                     : 'bg-slate-700/60 text-slate-300'
                                 }`}
                               >
-                                {objTyp === 'MIETE' ? w.eigentuemer : objTyp}
+                                {objTyp === 'MIETE'
+                                  ? getEigentuemerLabel(w.eigentuemer, data.eigentuemer)
+                                  : objTyp}
                               </span>
                               {nettoRendite !== null && (
                                 <span className="tabular-nums rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">

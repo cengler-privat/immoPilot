@@ -1,4 +1,14 @@
-import type { Mieter, Wohnung } from '../types/immo';
+import type { EigentuemerProfil, Mieter, Wohnung } from '../types/immo';
+
+export function getEigentuemerLabel(
+  eigentuemerId: string,
+  list?: EigentuemerProfil[]
+): string {
+  const found = (list || []).find(
+    (e) => e.eigentuemer_id === eigentuemerId || e.kuerzel === eigentuemerId
+  );
+  return found?.kuerzel || found?.name || eigentuemerId;
+}
 
 export function formatEur(value: number | undefined | null): string {
   const num = Number.isFinite(value) ? Number(value) : 0;

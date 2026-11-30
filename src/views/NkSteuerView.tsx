@@ -32,6 +32,7 @@ import {
   formatDateDe,
   formatEur,
   generateId,
+  getEigentuemerLabel,
   getWohnungLabel,
   getZeitraumInJahr,
   todayIso,
@@ -1110,7 +1111,7 @@ export function NkSteuerView({ onOpenSettings }: NkSteuerViewProps) {
                       <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
                         <span className="tabular-nums">{formatDateDe(b.datum)}</span>
                         <span className="rounded bg-[#141925] px-1.5 py-0.5 text-[#FACC15]">
-                          {b.eigentuemer}
+                          {getEigentuemerLabel(b.eigentuemer, data.eigentuemer)}
                         </span>
                         <span className="rounded bg-[#141925] px-1.5 py-0.5 text-slate-300">
                           {getWohnungLabel(b.wohnung_id, data.wohnungen)}
