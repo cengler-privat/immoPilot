@@ -340,6 +340,7 @@ export interface AppSettings {
   workerUrl: string;
   workerAccessToken: string;
   useWorkerProxyForSheets: boolean;
+  showDebugLogButton: boolean;
   geminiApiKey: string;
   googleAppsScriptUrl: string;
   googleSyncSecret: string;

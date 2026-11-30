@@ -58,6 +58,7 @@ function defaultSettings(): AppSettings {
     workerUrl: env.VITE_WORKER_URL || '',
     workerAccessToken: '',
     useWorkerProxyForSheets: false,
+    showDebugLogButton: false,
     geminiApiKey: env.VITE_GEMINI_API_KEY || '',
     googleAppsScriptUrl: env.VITE_GOOGLE_APPS_SCRIPT_URL || '',
     googleSyncSecret: '',
@@ -81,6 +82,7 @@ function loadInitialSettings(): AppSettings {
       workerUrl: parsed.workerUrl || defaults.workerUrl,
       workerAccessToken: parsed.workerAccessToken || defaults.workerAccessToken,
       useWorkerProxyForSheets: Boolean(parsed.useWorkerProxyForSheets),
+      showDebugLogButton: Boolean(parsed.showDebugLogButton),
       geminiApiKey: parsed.geminiApiKey || defaults.geminiApiKey,
       googleAppsScriptUrl: parsed.googleAppsScriptUrl || defaults.googleAppsScriptUrl,
       googleSyncSecret: parsed.googleSyncSecret || defaults.googleSyncSecret,
@@ -233,7 +235,10 @@ interface ImmoContextValue {
     intent?: KiIntentResult
   ) => Promise<void>;
   dismissEmailEntry: (mailId: string) => void;
-  executeKiCommand: (commandText: string) => Promise<{ ok: boolean; message: string }>;
+  executeKiCommand: (
+    commandText: string,
+    isVoice?: boolean
+  ) => Promise<{ ok: boolean; message: string }>;
   undoProtokollEntry: (protokollId: string) => void;
   deleteProtokollEntry: (protokollId: string) => void;
   loadDemoData: () => void;
@@ -1957,8 +1962,13 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
   );
 
   const executeKiCommand = useCallback(
-    async (commandText: string): Promise<{ ok: boolean; message: string }> => {
-      const intent = await parseNaturalCommand(commandText, dataRef.current, settingsRef.current);
+    async (commandText: string, isVoice = false): Promise<{ ok: boolean; message: string }> => {
+      const intent = await parseNaturalCommand(
+        commandText,
+        dataRef.current,
+        settingsRef.current,
+        isVoice ? 'SPRACHBEFEHL' : 'TEXTBEFEHL'
+      );
       if (!intent.understood || intent.action === 'UNKNOWN') {
         return { ok: false, message: intent.summary };
       }

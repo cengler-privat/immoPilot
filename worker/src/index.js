@@ -1,16 +1,36 @@
 /**
- * ImmoPilot Cloudflare Worker – Zentraler Gemini KI-Proxy & Google-Sheets-Relay
- * =============================================================================
+ * ImmoPilot Cloudflare Worker – Zentraler Gemini KI-Proxy, Strukturiertes Logging & Sheets-Relay
+ * ==============================================================================================
  * - Hält GEMINI_API_KEY sicher serverseitig (nie im Browser oder GitHub Repo).
- * - Authentifizierung über APP_ACCESS_TOKENS (kommaseparierte Zugangscodes für dich & Freunde).
- * - Dynamische Gemini-Modell-Erkennung + thinkingLevel: "minimal" + Multi-Modell-Failover (404/429/503).
- * - CORS-stabiles Relay (/api/proxy-sheets) für große PDF-Uploads an Google Apps Script.
+ * - Authentifizierung flexibel über `Authorization: Bearer <token>` ODER `X-Access-Token`.
+ * - Dynamische numerische Gemini-Modell-Erkennung + thinkingLevel: "minimal" + Multi-Modell-Failover.
+ * - Strukturiertes Logging (traceId, durationMs, MIME/KB, Status, rawPreview) für `wrangler tail`
+ *   und immer als `_debug`-Objekt in jeder `/api/analyze`-Antwort (200 & 4xx/5xx).
  */
 
 const rateBuckets = new Map();
 let cachedModels = null;
 let cachedModelsAt = 0;
 let lastWorkingModel = null;
+
+function createTraceId() {
+  return `req_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function stripBase64Prefix(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  const idx = trimmed.indexOf(',');
+  if (trimmed.startsWith('data:') && idx !== -1) {
+    return trimmed.slice(idx + 1).trim();
+  }
+  return trimmed;
+}
+
+function estimateBase64Kb(b64) {
+  if (!b64) return 0;
+  return Math.max(1, Math.round((b64.length * 3) / 4 / 1024));
+}
 
 function isOriginAllowed(origin, env) {
   if (!origin) return true;
@@ -28,7 +48,7 @@ function corsHeaders(origin, env) {
   return {
     'Access-Control-Allow-Origin': allow,
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Access-Token',
+    'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Access-Token',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
   };
@@ -45,21 +65,24 @@ function jsonOut(data, status, origin, env) {
 }
 
 function extractToken(request) {
+  const auth = request.headers.get('Authorization') || '';
+  if (auth.toLowerCase().startsWith('bearer ')) {
+    const bearer = auth.slice(7).trim();
+    if (bearer) return bearer;
+  }
   const headerToken = request.headers.get('X-Access-Token');
   if (headerToken) return headerToken.trim();
-  const auth = request.headers.get('Authorization') || '';
-  if (auth.toLowerCase().startsWith('bearer ')) return auth.slice(7).trim();
   return '';
 }
 
 function validateAccessToken(token, env) {
   const raw = String(env.APP_ACCESS_TOKENS || '').trim();
-  if (!raw) return true; // Falls im Dev-Modus noch keine Tokens gesetzt sind
+  if (!raw) return { ok: true, mode: 'open' };
   const allowed = raw
     .split(',')
     .map((t) => t.trim())
     .filter(Boolean);
-  return allowed.includes(token);
+  return { ok: allowed.includes(token), mode: 'token' };
 }
 
 function checkRateLimit(tokenKey, env) {
@@ -136,7 +159,39 @@ async function discoverGeminiModels(apiKey) {
   return ['gemini-3.8-flash', 'gemini-3.8-flash-lite', 'gemini-2.5-flash-lite'];
 }
 
-async function callGeminiModel(apiKey, model, parts, jsonMode, includeThinkingConfig, timeoutMs) {
+function sanitizeParts(rawParts) {
+  let hasAttachment = false;
+  let attachmentInfo = '';
+  let promptChars = 0;
+
+  const cleanParts = rawParts.map((part) => {
+    if (!part || typeof part !== 'object') return part;
+    if (typeof part.text === 'string') {
+      promptChars += part.text.length;
+      return part;
+    }
+    const inline = part.inline_data || part.inlineData;
+    if (inline && typeof inline.data === 'string') {
+      const cleanData = stripBase64Prefix(inline.data);
+      const mime = inline.mime_type || inline.mimeType || 'application/octet-stream';
+      const kb = estimateBase64Kb(cleanData);
+      hasAttachment = true;
+      attachmentInfo = attachmentInfo ? `${attachmentInfo}, ${mime} (${kb} KB)` : `${mime} (${kb} KB)`;
+      return {
+        inline_data: {
+          mime_type: mime,
+          data: cleanData,
+        },
+      };
+    }
+    return part;
+  });
+
+  return { cleanParts, hasAttachment, attachmentInfo, promptChars };
+}
+
+async function callGeminiModel(apiKey, model, parts, opts) {
+  const { jsonMode, responseSchema, includeThinkingConfig, timeoutMs } = opts;
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
     apiKey
   )}`;
@@ -147,14 +202,12 @@ async function callGeminiModel(apiKey, model, parts, jsonMode, includeThinkingCo
       : { thinkingLevel: 'minimal' }
     : undefined;
 
-  const body = {
-    contents: [{ role: 'user', parts }],
-    generationConfig: {
-      temperature: jsonMode ? 0.1 : 0.35,
-      maxOutputTokens: 2048,
-      ...(thinkingConfig ? { thinkingConfig } : {}),
-      ...(jsonMode ? { responseMimeType: 'application/json' } : {}),
-    },
+  const generationConfig = {
+    temperature: jsonMode ? 0.1 : 0.35,
+    maxOutputTokens: 2048,
+    ...(thinkingConfig ? { thinkingConfig } : {}),
+    ...(jsonMode ? { responseMimeType: 'application/json' } : {}),
+    ...(jsonMode && responseSchema ? { responseSchema } : {}),
   };
 
   const controller = new AbortController();
@@ -163,7 +216,10 @@ async function callGeminiModel(apiKey, model, parts, jsonMode, includeThinkingCo
     return await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts }],
+        generationConfig,
+      }),
       signal: controller.signal,
     });
   } finally {
@@ -171,43 +227,103 @@ async function callGeminiModel(apiKey, model, parts, jsonMode, includeThinkingCo
   }
 }
 
-async function runGeminiFailover(apiKey, parts, jsonMode) {
+async function runGeminiFailover(apiKey, parts, jsonMode, responseSchema, traceId) {
   const hasMedia = parts.some((p) => p && typeof p === 'object' && 'inline_data' in p);
   const timeoutMs = hasMedia ? 30000 : 18000;
   const models = await discoverGeminiModels(apiKey);
   const tried = [];
   let lastError = 'Kein verfügbares Gemini-Modell gefunden.';
+  let lastStatus = 502;
+  let lastModel = models[0] || 'unknown';
+  let lastRawPreview = '';
 
   for (const model of models.slice(0, 4)) {
     tried.push(model);
+    lastModel = model;
     try {
-      let res = await callGeminiModel(apiKey, model, parts, jsonMode, true, timeoutMs);
+      let res = await callGeminiModel(apiKey, model, parts, {
+        jsonMode,
+        responseSchema,
+        includeThinkingConfig: true,
+        timeoutMs,
+      });
+
+      // Bei 400 INVALID_ARGUMENT (z.B. durch responseSchema oder thinkingConfig):
+      // Exakte Fehlermeldung loggen und sauber im kompatiblen JSON-Mode ohne Schema/thinkingConfig wiederholen
       if (res.status === 400) {
-        res = await callGeminiModel(apiKey, model, parts, jsonMode, false, timeoutMs);
+        const err400 = await res.text().catch(() => '');
+        lastRawPreview = err400.slice(0, 500);
+        console.error(
+          JSON.stringify({
+            traceId,
+            event: 'gemini_400_fallback',
+            model,
+            rawPreview: lastRawPreview.slice(0, 260),
+          })
+        );
+        res = await callGeminiModel(apiKey, model, parts, {
+          jsonMode,
+          responseSchema: undefined,
+          includeThinkingConfig: false,
+          timeoutMs,
+        });
       }
+
+      lastStatus = res.status;
+
       if (res.ok) {
         const data = await res.json();
         const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
         if (text) {
           lastWorkingModel = model;
-          return { text, model };
+          return {
+            ok: true,
+            text,
+            model,
+            geminiStatus: res.status,
+            rawPreview: text.slice(0, 500),
+            tried,
+          };
         }
         lastError = `Leere Antwort von ${model}`;
+        lastRawPreview = JSON.stringify(data).slice(0, 500);
         continue;
       }
+
       const errText = await res.text().catch(() => '');
-      lastError = `${model} (HTTP ${res.status}): ${errText.slice(0, 140)}`;
+      lastRawPreview = errText.slice(0, 500);
+      lastError = `${model} (HTTP ${res.status}): ${errText.slice(0, 180)}`;
+      console.error(
+        JSON.stringify({
+          traceId,
+          event: 'gemini_error',
+          model,
+          status: res.status,
+          rawPreview: lastRawPreview.slice(0, 260),
+        })
+      );
+
       if (res.status === 404 || res.status === 429 || res.status === 503) {
         continue;
       }
       break;
     } catch (err) {
+      lastStatus = 504;
       lastError = `${model}: ${err instanceof Error ? err.message : String(err)}`;
+      lastRawPreview = lastError.slice(0, 500);
+      console.error(JSON.stringify({ traceId, event: 'gemini_exception', model, error: lastError }));
       continue;
     }
   }
 
-  throw new Error(`${lastError} [Getestet: ${tried.join(', ')}]`);
+  return {
+    ok: false,
+    error: `${lastError} [Getestet: ${tried.join(', ')}]`,
+    model: lastModel,
+    geminiStatus: lastStatus,
+    rawPreview: lastRawPreview || lastError.slice(0, 500),
+    tried,
+  };
 }
 
 export default {
@@ -228,39 +344,95 @@ export default {
       );
     }
 
+    const traceId = createTraceId();
+    const startedAt = Date.now();
     const token = extractToken(request);
-    if (!validateAccessToken(token, env)) {
-      return jsonOut({ ok: false, error: 'Ungültiges Zugangs-Token (401).' }, 401, origin, env);
+    const authCheck = validateAccessToken(token, env);
+
+    if (!authCheck.ok) {
+      console.error(
+        JSON.stringify({ traceId, path: url.pathname, event: 'auth_failed', tokenMode: authCheck.mode })
+      );
+      return jsonOut(
+        {
+          ok: false,
+          error: 'Ungültiges Zugangs-Token (401).',
+          _debug: {
+            traceId,
+            durationMs: Date.now() - startedAt,
+            model: 'none',
+            hasAttachment: false,
+            attachmentInfo: '',
+            geminiStatus: 401,
+            rawPreview: 'Ungültiges Zugangs-Token (Authorization / X-Access-Token).',
+          },
+        },
+        401,
+        origin,
+        env
+      );
     }
 
     if (!checkRateLimit(token, env)) {
+      console.error(JSON.stringify({ traceId, path: url.pathname, event: 'rate_limited' }));
       return jsonOut(
-        { ok: false, error: 'Rate-Limit erreicht – bitte kurz warten (429).' },
+        {
+          ok: false,
+          error: 'Rate-Limit erreicht – bitte kurz warten (429).',
+          _debug: {
+            traceId,
+            durationMs: Date.now() - startedAt,
+            model: 'none',
+            hasAttachment: false,
+            attachmentInfo: '',
+            geminiStatus: 429,
+            rawPreview: 'Rate-Limit erreicht.',
+          },
+        },
         429,
         origin,
         env
       );
     }
 
-    // 1) POST /api/analyze -> Zentrale Gemini KI-Brücke
+    // 1) POST /api/analyze -> Zentrale Gemini KI-Brücke mit strukturiertem Logging & _debug
     if (url.pathname === '/api/analyze' && request.method === 'POST') {
       const apiKey = String(env.GEMINI_API_KEY || '').trim();
       if (!apiKey) {
+        console.error(JSON.stringify({ traceId, event: 'missing_gemini_key' }));
         return jsonOut(
-          { ok: false, error: 'GEMINI_API_KEY ist im Cloudflare Worker nicht konfiguriert.' },
+          {
+            ok: false,
+            error: 'GEMINI_API_KEY ist im Cloudflare Worker nicht konfiguriert.',
+            _debug: {
+              traceId,
+              durationMs: Date.now() - startedAt,
+              model: 'none',
+              hasAttachment: false,
+              attachmentInfo: '',
+              geminiStatus: 500,
+              rawPreview: 'Missing env.GEMINI_API_KEY',
+            },
+          },
           500,
           origin,
           env
         );
       }
 
+      let contextCounts = undefined;
+      let hasAttachment = false;
+      let attachmentInfo = '';
+
       try {
         const payload = await request.json();
         const jsonMode = Boolean(payload.jsonMode);
-        const parts = [];
+        const responseSchema = payload.responseSchema || undefined;
+        contextCounts = payload.contextCounts || undefined;
 
+        const rawParts = [];
         if (Array.isArray(payload.parts) && payload.parts.length > 0) {
-          parts.push(...payload.parts);
+          rawParts.push(...payload.parts);
         } else if (payload.prompt) {
           let promptText = String(payload.prompt);
           if (Array.isArray(payload.kiRegeln) && payload.kiRegeln.length > 0) {
@@ -268,16 +440,15 @@ export default {
               .map((r, i) => `${i + 1}. ${r}`)
               .join('\n')}`;
           }
-          parts.push({ text: promptText });
+          rawParts.push({ text: promptText });
 
-          // Optionales Referenzfoto für Zähler-Visual-Few-Shot
           if (payload.referenceImage?.base64 && payload.referenceImage?.mimeType) {
-            parts.push({
+            rawParts.push({
               text: `REFERENZBILD dieses Zählers (bekannter Referenzwert: ${
                 payload.referenceValue || 'siehe Bild'
               }). Vergleiche das neue Foto direkt mit diesem Referenzbild:`,
             });
-            parts.push({
+            rawParts.push({
               inline_data: {
                 mime_type: payload.referenceImage.mimeType,
                 data: payload.referenceImage.base64,
@@ -285,9 +456,8 @@ export default {
             });
           }
 
-          // Hauptdatei / Foto / PDF
           if (payload.file?.base64 && payload.file?.mimeType) {
-            parts.push({
+            rawParts.push({
               inline_data: {
                 mime_type: payload.file.mimeType,
                 data: payload.file.base64,
@@ -295,15 +465,140 @@ export default {
             });
           }
         } else {
-          return jsonOut({ ok: false, error: 'Kein Prompt oder Parts übergeben.' }, 400, origin, env);
+          return jsonOut(
+            {
+              ok: false,
+              error: 'Kein Prompt oder Parts übergeben.',
+              _debug: {
+                traceId,
+                durationMs: Date.now() - startedAt,
+                model: 'none',
+                hasAttachment: false,
+                attachmentInfo: '',
+                contextCounts,
+                geminiStatus: 400,
+                rawPreview: 'Empty prompt/parts payload',
+              },
+            },
+            400,
+            origin,
+            env
+          );
         }
 
-        const result = await runGeminiFailover(apiKey, parts, jsonMode);
-        return jsonOut({ ok: true, text: result.text, model: result.model }, 200, origin, env);
-      } catch (err) {
+        const sanitized = sanitizeParts(rawParts);
+        hasAttachment = sanitized.hasAttachment;
+        attachmentInfo = sanitized.attachmentInfo;
+
+        console.log(
+          JSON.stringify({
+            traceId,
+            event: 'analyze_start',
+            tokenStatus: authCheck.mode,
+            jsonMode,
+            promptChars: sanitized.promptChars,
+            hasAttachment,
+            attachmentInfo,
+            contextCounts,
+          })
+        );
+
+        const outcome = await runGeminiFailover(
+          apiKey,
+          sanitized.cleanParts,
+          jsonMode,
+          responseSchema,
+          traceId
+        );
+
+        const durationMs = Date.now() - startedAt;
+        const debugPayload = {
+          traceId,
+          durationMs,
+          model: outcome.model,
+          hasAttachment,
+          attachmentInfo,
+          contextCounts,
+          geminiStatus: outcome.geminiStatus,
+          rawPreview: outcome.rawPreview,
+        };
+
+        if (!outcome.ok) {
+          console.error(
+            JSON.stringify({
+              traceId,
+              event: 'analyze_failed',
+              durationMs,
+              model: outcome.model,
+              geminiStatus: outcome.geminiStatus,
+              error: outcome.error,
+            })
+          );
+          return jsonOut(
+            { ok: false, error: outcome.error, _debug: debugPayload },
+            502,
+            origin,
+            env
+          );
+        }
+
+        let parsedResult = undefined;
+        if (jsonMode) {
+          try {
+            const clean = outcome.text
+              .replace(/^```json\s*/i, '')
+              .replace(/^```\s*/i, '')
+              .replace(/\s*```$/i, '')
+              .trim();
+            parsedResult = JSON.parse(clean);
+          } catch {
+            parsedResult = undefined;
+          }
+        }
+
+        console.log(
+          JSON.stringify({
+            traceId,
+            event: 'analyze_success',
+            durationMs,
+            model: outcome.model,
+            geminiStatus: outcome.geminiStatus,
+            responseChars: outcome.text.length,
+          })
+        );
+
         return jsonOut(
-          { ok: false, error: err instanceof Error ? err.message : String(err) },
-          502,
+          {
+            ok: true,
+            text: outcome.text,
+            result: parsedResult,
+            model: outcome.model,
+            _debug: debugPayload,
+          },
+          200,
+          origin,
+          env
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const durationMs = Date.now() - startedAt;
+        console.error(JSON.stringify({ traceId, event: 'analyze_crash', durationMs, error: msg }));
+        return jsonOut(
+          {
+            ok: false,
+            error: msg,
+            _debug: {
+              traceId,
+              durationMs,
+              model: 'unknown',
+              hasAttachment,
+              attachmentInfo,
+              contextCounts,
+              geminiStatus: 500,
+              rawPreview: msg.slice(0, 500),
+            },
+          },
+          500,
           origin,
           env
         );
@@ -341,6 +636,15 @@ export default {
 
         const upstream = await fetch(targetUrl, fetchOpts);
         const text = await upstream.text();
+        console.log(
+          JSON.stringify({
+            traceId,
+            event: 'proxy_sheets',
+            method,
+            status: upstream.status,
+            durationMs: Date.now() - startedAt,
+          })
+        );
         return new Response(text, {
           status: upstream.status,
           headers: {
@@ -349,12 +653,9 @@ export default {
           },
         });
       } catch (err) {
-        return jsonOut(
-          { ok: false, error: `Proxy-Fehler: ${err instanceof Error ? err.message : String(err)}` },
-          502,
-          origin,
-          env
-        );
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error(JSON.stringify({ traceId, event: 'proxy_sheets_error', error: msg }));
+        return jsonOut({ ok: false, error: `Proxy-Fehler: ${msg}` }, 502, origin, env);
       }
     }
 

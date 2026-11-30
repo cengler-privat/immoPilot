@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
+  Bug,
   Building2,
   CalendarClock,
   Check,
@@ -19,6 +20,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { AiDebugPanel } from '../components/AiDebugPanel';
 import { BankAbgleichCard } from '../components/BankAbgleichCard';
 import { FristenDrawer } from '../components/FristenDrawer';
 import { SpeechInputButton } from '../components/SpeechInputButton';
@@ -63,12 +65,14 @@ export function KiHubView({ onOpenSettings, onNavigate }: KiHubViewProps) {
     showToast,
   } = useImmo();
   const [command, setCommand] = useState('');
+  const [usedVoice, setUsedVoice] = useState(false);
   const [runningCmd, setRunningCmd] = useState(false);
   const [cmdFeedback, setCmdFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [analyzingFile, setAnalyzingFile] = useState(false);
   const [isDraggingHub, setIsDraggingHub] = useState(false);
   const [fristenOpen, setFristenOpen] = useState(false);
+  const [debugPopoverOpen, setDebugPopoverOpen] = useState(false);
   const [bankAbgleich, setBankAbgleich] = useState<BankAbgleichResult | null>(null);
   const [pendingUpload, setPendingUpload] = useState<{
     file: UploadedSourceFile;
@@ -102,9 +106,12 @@ export function KiHubView({ onOpenSettings, onNavigate }: KiHubViewProps) {
     setRunningCmd(true);
     setCmdFeedback(null);
     try {
-      const res = await executeKiCommand(cmd);
+      const res = await executeKiCommand(cmd, usedVoice);
       setCmdFeedback({ ok: res.ok, text: res.message });
-      if (res.ok) setCommand('');
+      if (res.ok) {
+        setCommand('');
+        setUsedVoice(false);
+      }
     } finally {
       setRunningCmd(false);
     }
@@ -305,6 +312,15 @@ export function KiHubView({ onOpenSettings, onNavigate }: KiHubViewProps) {
             <h2 className="text-sm font-semibold text-white">KI-Anweisung &amp; Beleg-Scan</h2>
           </div>
           <div className="flex items-center gap-2">
+            {settings.showDebugLogButton && (
+              <button
+                type="button"
+                onClick={() => setDebugPopoverOpen((v) => !v)}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#EAB308]/40 bg-[#EAB308]/10 px-2 py-0.5 text-[10px] font-semibold text-[#FACC15] hover:bg-[#EAB308]/20"
+              >
+                <Bug className="h-3 w-3" /> Log
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setFristenOpen(true)}
@@ -339,7 +355,10 @@ export function KiHubView({ onOpenSettings, onNavigate }: KiHubViewProps) {
             className="min-w-0 flex-1 rounded-xl border border-[#262E42] bg-[#0E121B] px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-[#EAB308] focus:outline-none"
           />
           <SpeechInputButton
-            onTranscript={(txt) => setCommand(txt)}
+            onTranscript={(txt) => {
+              setCommand(txt);
+              setUsedVoice(true);
+            }}
             disabled={runningCmd}
           />
           <button
@@ -375,6 +394,12 @@ export function KiHubView({ onOpenSettings, onNavigate }: KiHubViewProps) {
             }`}
           >
             {cmdFeedback.text}
+          </div>
+        )}
+
+        {debugPopoverOpen && settings.showDebugLogButton && (
+          <div className="mt-3 rounded-xl border border-[#EAB308]/35 bg-[#0E121B] p-3">
+            <AiDebugPanel compact />
           </div>
         )}
       </section>

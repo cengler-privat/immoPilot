@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import {
+  Bug,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   ClipboardPaste,
   CloudDownload,
   CloudUpload,
@@ -21,6 +24,7 @@ import {
 import appsScriptSource from '../../docs/google-apps-script.gs?raw';
 import { testAppsScriptConnection } from '../services/googleSync';
 import { useImmo } from '../store/useImmoStore';
+import { AiDebugPanel } from './AiDebugPanel';
 
 interface SettingsModalProps {
   open: boolean;
@@ -47,6 +51,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [importString, setImportString] = useState('');
   const [showImportBox, setShowImportBox] = useState(false);
+  const [debugLogsOpen, setDebugLogsOpen] = useState(false);
 
   if (!open) return null;
 
@@ -201,6 +206,40 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                 Google Sheets/Drive Uploads über Worker-Relay (/api/proxy-sheets) leiten
               </label>
             )}
+
+            <label className="flex items-center gap-2 text-[11px] text-slate-300">
+              <input
+                type="checkbox"
+                checked={settings.showDebugLogButton}
+                onChange={(e) => updateSettings({ showDebugLogButton: e.target.checked })}
+                className="accent-[#EAB308]"
+              />
+              Debug-Button (🐞 Log) im KI-Hub anzeigen
+            </label>
+
+            {/* Aufklappbares KI-Diagnose-Protokoll (letzte 30 Aufrufe) */}
+            <div className="border-t border-[#262E42] pt-2.5">
+              <button
+                type="button"
+                onClick={() => setDebugLogsOpen((v) => !v)}
+                className="flex w-full items-center justify-between text-left text-[11px] font-semibold text-[#FACC15] hover:text-white"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Bug className="h-3.5 w-3.5" />
+                  KI-Diagnose-Protokoll (letzte 30 Aufrufe)
+                </span>
+                {debugLogsOpen ? (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5" />
+                )}
+              </button>
+              {debugLogsOpen && (
+                <div className="mt-2.5">
+                  <AiDebugPanel compact />
+                </div>
+              )}
+            </div>
           </section>
 
           {/* Google Sheets & Drive via Apps Script */}

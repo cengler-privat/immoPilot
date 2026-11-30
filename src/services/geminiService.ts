@@ -8,7 +8,51 @@ import type {
   KiIntentResult,
   UploadedSourceFile,
 } from '../types/immo';
+import {
+  addAiLog,
+  type AiLogAction,
+  type AiLogStatus,
+  type WorkerDebugInfo,
+} from '../utils/aiLogger';
 import { formatEur, todayIso } from '../utils/format';
+
+interface GeminiCallMeta {
+  aktion: AiLogAction;
+  requestSummary: string;
+  contextCounts?: { wohnungen: number; mieter: number; regeln: number };
+}
+
+interface GeminiCallResult {
+  text: string;
+  endpoint: 'WORKER' | 'DIREKT';
+  durationMs: number;
+  _debug: WorkerDebugInfo;
+}
+
+class GeminiTraceError extends Error {
+  endpoint: 'WORKER' | 'DIREKT';
+  durationMs: number;
+  _debug?: WorkerDebugInfo;
+  constructor(
+    message: string,
+    endpoint: 'WORKER' | 'DIREKT',
+    durationMs: number,
+    debug?: WorkerDebugInfo
+  ) {
+    super(message);
+    this.endpoint = endpoint;
+    this.durationMs = durationMs;
+    this._debug = debug;
+  }
+}
+
+function getContextCounts(state: ImmoDataState) {
+  return {
+    wohnungen: state.wohnungen.length,
+    mieter: state.mieter.length,
+    regeln: (state.ki_regeln || []).filter((r) => r.aktiv).length,
+  };
+}
 
 export type AiClientConfig = Pick<AppSettings, 'workerUrl' | 'workerAccessToken' | 'geminiApiKey'>;
 
@@ -147,9 +191,12 @@ async function callGeminiWithModel(
 async function callGemini(
   aiConfigOrKey: AiClientConfig | string,
   parts: Array<Record<string, unknown>>,
-  jsonMode = false
-): Promise<string> {
+  jsonMode = false,
+  meta?: GeminiCallMeta
+): Promise<GeminiCallResult> {
   const cfg = normalizeAiConfig(aiConfigOrKey);
+  const startedAt = Date.now();
+  const fallbackTraceId = `cli_${startedAt}_${Math.random().toString(36).slice(2, 6)}`;
 
   // 1) Bevorzugt über Cloudflare Worker Proxy (/api/analyze), falls Worker-URL gesetzt
   if (cfg.workerUrl?.trim()) {
@@ -157,22 +204,64 @@ async function callGemini(
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort('Worker Timeout (35s)'), 35000);
     try {
+      const token = cfg.workerAccessToken?.trim();
       const res = await fetch(`${base}/api/analyze`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(cfg.workerAccessToken?.trim()
-            ? { 'X-Access-Token': cfg.workerAccessToken.trim() }
+          ...(token
+            ? {
+                'X-Access-Token': token,
+                Authorization: `Bearer ${token}`,
+              }
             : {}),
         },
-        body: JSON.stringify({ parts, jsonMode }),
+        body: JSON.stringify({
+          parts,
+          jsonMode,
+          contextCounts: meta?.contextCounts,
+        }),
         signal: controller.signal,
       });
-      const json = (await res.json()) as { ok?: boolean; text?: string; error?: string };
+      const json = (await res.json()) as {
+        ok?: boolean;
+        text?: string;
+        error?: string;
+        model?: string;
+        _debug?: WorkerDebugInfo;
+      };
+      const durationMs = Date.now() - startedAt;
+      const debugInfo: WorkerDebugInfo = json._debug || {
+        traceId: fallbackTraceId,
+        durationMs,
+        model: json.model || 'worker',
+        hasAttachment: parts.some((p) => 'inline_data' in p),
+        contextCounts: meta?.contextCounts,
+        geminiStatus: res.status,
+        rawPreview: (json.text || json.error || '').slice(0, 500),
+      };
       if (!res.ok || !json.ok || !json.text) {
-        throw new Error(json.error || `Worker HTTP ${res.status}`);
+        throw new GeminiTraceError(
+          json.error || `Worker HTTP ${res.status}`,
+          'WORKER',
+          durationMs,
+          debugInfo
+        );
       }
-      return json.text;
+      return { text: json.text, endpoint: 'WORKER', durationMs, _debug: debugInfo };
+    } catch (err) {
+      if (err instanceof GeminiTraceError) throw err;
+      const durationMs = Date.now() - startedAt;
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new GeminiTraceError(msg, 'WORKER', durationMs, {
+        traceId: fallbackTraceId,
+        durationMs,
+        model: 'worker',
+        hasAttachment: parts.some((p) => 'inline_data' in p),
+        contextCounts: meta?.contextCounts,
+        geminiStatus: 0,
+        rawPreview: msg.slice(0, 500),
+      });
     } finally {
       window.clearTimeout(timer);
     }
@@ -185,16 +274,20 @@ async function callGemini(
   const models = await discoverAvailableModels(apiKey);
   const tried: string[] = [];
   let lastError = 'Kein verfügbares Gemini-Modell gefunden.';
+  let lastStatus = 0;
+  let lastModel = models[0] || 'unknown';
+  let lastRaw = '';
 
-  // Maximal 3 schnelle Modelle versuchen (kein endloses Warten über 8 Modelle!)
   for (const model of models.slice(0, 3)) {
     tried.push(model);
+    lastModel = model;
     try {
       let res = await callGeminiWithModel(apiKey, model, parts, jsonMode, true, timeoutMs);
 
       if (res.status === 400) {
         res = await callGeminiWithModel(apiKey, model, parts, jsonMode, false, timeoutMs);
       }
+      lastStatus = res.status;
 
       if (res.ok) {
         const data = (await res.json()) as {
@@ -203,13 +296,28 @@ async function callGemini(
         const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
         if (text) {
           lastWorkingModel = model;
-          return text;
+          const durationMs = Date.now() - startedAt;
+          return {
+            text,
+            endpoint: 'DIREKT',
+            durationMs,
+            _debug: {
+              traceId: fallbackTraceId,
+              durationMs,
+              model,
+              hasAttachment: hasMedia,
+              contextCounts: meta?.contextCounts,
+              geminiStatus: res.status,
+              rawPreview: text.slice(0, 500),
+            },
+          };
         }
         lastError = `Leere Antwort von ${model}.`;
         continue;
       }
 
       const errText = await res.text().catch(() => '');
+      lastRaw = errText.slice(0, 500);
       lastError = `${model} (HTTP ${res.status}): ${errText.slice(0, 120)}`;
 
       if (res.status === 404 || res.status === 429 || res.status === 503) {
@@ -218,11 +326,53 @@ async function callGemini(
       break;
     } catch (err) {
       lastError = `${model}: ${err instanceof Error ? err.message : String(err)}`;
+      lastRaw = lastError.slice(0, 500);
       continue;
     }
   }
 
-  throw new Error(`${lastError} [Getestet: ${tried.join(', ')}]`);
+  const durationMs = Date.now() - startedAt;
+  const finalErr = `${lastError} [Getestet: ${tried.join(', ')}]`;
+  throw new GeminiTraceError(finalErr, 'DIREKT', durationMs, {
+    traceId: fallbackTraceId,
+    durationMs,
+    model: lastModel,
+    hasAttachment: hasMedia,
+    contextCounts: meta?.contextCounts,
+    geminiStatus: lastStatus,
+    rawPreview: lastRaw || finalErr.slice(0, 500),
+  });
+}
+
+function logCallError(
+  err: unknown,
+  meta: GeminiCallMeta,
+  cfg: AiClientConfig
+): void {
+  const endpoint: 'WORKER' | 'DIREKT' = cfg.workerUrl?.trim() ? 'WORKER' : 'DIREKT';
+  if (err instanceof GeminiTraceError) {
+    addAiLog({
+      traceId: err._debug?.traceId || `err_${Date.now()}`,
+      aktion: meta.aktion,
+      endpoint: err.endpoint,
+      requestSummary: meta.requestSummary,
+      status: 'ERROR',
+      durationMs: err.durationMs,
+      errorMessage: err.message,
+      _debug: err._debug,
+    });
+    return;
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  addAiLog({
+    traceId: `err_${Date.now()}`,
+    aktion: meta.aktion,
+    endpoint,
+    requestSummary: meta.requestSummary,
+    status: 'ERROR',
+    durationMs: 0,
+    errorMessage: msg,
+  });
 }
 
 function cleanJsonResponse(text: string): string {
@@ -456,11 +606,19 @@ function parseCommandOfflineFallback(input: string, state: ImmoDataState): KiInt
 export async function parseNaturalCommand(
   input: string,
   state: ImmoDataState,
-  aiConfig: AiClientConfig | string
+  aiConfig: AiClientConfig | string,
+  aktion: 'TEXTBEFEHL' | 'SPRACHBEFEHL' = 'TEXTBEFEHL'
 ): Promise<KiIntentResult> {
-  if (!hasAiBackend(aiConfig)) {
+  const cfg = normalizeAiConfig(aiConfig);
+  if (!hasAiBackend(cfg)) {
     return parseCommandOfflineFallback(input, state);
   }
+
+  const meta: GeminiCallMeta = {
+    aktion,
+    requestSummary: input.slice(0, 140),
+    contextCounts: getContextCounts(state),
+  };
 
   const prompt = `Du bist der KI-Befehlsinterpreter von ImmoPilot (deutsche Immobilienverwaltung).
 Aktueller Datenbestand (JSON):
@@ -487,10 +645,21 @@ Regeln für payload:
 - UPDATE_ZAEHLER: { zaehler_id?, zaehlernummer?, wohnung_id?, stand_ht?, stand_nt?, stand_gesamt?, ablesedatum }`;
 
   try {
-    const raw = await callGemini(aiConfig, [{ text: prompt }], true);
-    const parsed = JSON.parse(cleanJsonResponse(raw)) as KiIntentResult;
+    const res = await callGemini(cfg, [{ text: prompt }], true, meta);
+    const parsed = JSON.parse(cleanJsonResponse(res.text)) as KiIntentResult;
+    addAiLog({
+      traceId: res._debug.traceId,
+      aktion: meta.aktion,
+      endpoint: res.endpoint,
+      requestSummary: meta.requestSummary,
+      status: parsed.understood ? 'SUCCESS' : 'LOW_CONFIDENCE',
+      durationMs: res.durationMs,
+      parsedResult: parsed,
+      _debug: res._debug,
+    });
     return parsed;
-  } catch {
+  } catch (err) {
+    logCallError(err, meta, cfg);
     return parseCommandOfflineFallback(input, state);
   }
 }
@@ -608,15 +777,24 @@ Antworte EXAKT als JSON:
     parts.push({ text: `Dateiname: ${file.name} (MIME: ${file.mimeType})` });
   }
 
+  const cfg = normalizeAiConfig(aiConfig);
+  const meta: GeminiCallMeta = {
+    aktion: 'DATEI_UPLOAD',
+    requestSummary: `${file.name} (${file.mimeType}, ${Math.max(1, Math.round(file.size / 1024))} KB)${
+      hintType ? ` · Typ-Hinweis: ${hintType}` : ''
+    }`,
+    contextCounts: getContextCounts(state),
+  };
+
   try {
-    const raw = await callGemini(aiConfig, parts, true);
-    const parsed = JSON.parse(cleanJsonResponse(raw)) as Partial<DocumentAnalysisResult>;
+    const res = await callGemini(cfg, parts, true, meta);
+    const parsed = JSON.parse(cleanJsonResponse(res.text)) as Partial<DocumentAnalysisResult>;
     const confidence = typeof parsed.confidence === 'number' ? parsed.confidence : 0.6;
     const wohnungId = parsed.wohnung_id || undefined;
     const needsConfirmation =
       Boolean(parsed.needsConfirmation) || confidence < 0.85 || !wohnungId || !parsed.typ;
 
-    return {
+    const finalResult: DocumentAnalysisResult = {
       typ: (parsed.typ as DokumentTyp) || hintType || 'SONSTIGES',
       confidence,
       needsConfirmation,
@@ -634,7 +812,21 @@ Antworte EXAKT als JSON:
       zaehler_daten: parsed.zaehler_daten || undefined,
       nk_daten: parsed.nk_daten || undefined,
     };
+
+    const status: AiLogStatus = needsConfirmation ? 'LOW_CONFIDENCE' : 'SUCCESS';
+    addAiLog({
+      traceId: res._debug.traceId,
+      aktion: meta.aktion,
+      endpoint: res.endpoint,
+      requestSummary: meta.requestSummary,
+      status,
+      durationMs: res.durationMs,
+      parsedResult: finalResult,
+      _debug: res._debug,
+    });
+    return finalResult;
   } catch (err) {
+    logCallError(err, meta, cfg);
     return {
       typ: hintType || 'SONSTIGES',
       confidence: 0.4,
@@ -730,21 +922,27 @@ Antworte EXAKT als JSON:
   }
 }`;
 
+  const cfg = normalizeAiConfig(aiConfig);
+  const meta: GeminiCallMeta = {
+    aktion: 'EMAIL_KI',
+    requestSummary: `[${mail.kanal}] ${mail.betreff.slice(0, 120)}`,
+    contextCounts: getContextCounts(state),
+  };
+
   try {
-    const raw = await callGemini(aiConfig, [{ text: prompt }], true);
-    const parsed = JSON.parse(cleanJsonResponse(raw)) as Partial<EmailKiAnalysis>;
+    const res = await callGemini(cfg, [{ text: prompt }], true, meta);
+    const parsed = JSON.parse(cleanJsonResponse(res.text)) as Partial<EmailKiAnalysis>;
     let validIntent =
       parsed.intent && parsed.intent.understood && parsed.intent.action && parsed.intent.action !== 'UNKNOWN'
         ? parsed.intent
         : undefined;
-    // Sicherheitsnetz: Falls Gemini trotz eindeutigem Text kein intent gesetzt hat, lokalen Parser prüfen
     if (!validIntent) {
       const localCheck = parseCommandOfflineFallback(`${mail.betreff}: ${mail.text_auszug}`, state);
       if (localCheck.understood && localCheck.action !== 'ADD_AKTIVITAET') {
         validIntent = localCheck;
       }
     }
-    return {
+    const finalMailRes: EmailKiAnalysis = {
       zusammenfassung: parsed.zusammenfassung || mail.betreff,
       wohnung_id: parsed.wohnung_id || defaultObj,
       kontakt_id: parsed.kontakt_id || undefined,
@@ -752,7 +950,19 @@ Antworte EXAKT als JSON:
       aktion_vorschlag: parsed.aktion_vorschlag || validIntent?.summary || undefined,
       intent: validIntent,
     };
+    addAiLog({
+      traceId: res._debug.traceId,
+      aktion: meta.aktion,
+      endpoint: res.endpoint,
+      requestSummary: meta.requestSummary,
+      status: 'SUCCESS',
+      durationMs: res.durationMs,
+      parsedResult: finalMailRes,
+      _debug: res._debug,
+    });
+    return finalMailRes;
   } catch (err) {
+    logCallError(err, meta, cfg);
     throw new Error(err instanceof Error ? err.message : 'E-Mail KI-Analyse fehlgeschlagen');
   }
 }
@@ -854,16 +1064,38 @@ Antworte EXAKT als JSON:
     parts.push({ inline_data: { mime_type: file.mimeType, data: file.base64 } });
   }
 
-  const raw = await callGemini(aiConfig, parts, true);
-  const parsed = JSON.parse(cleanJsonResponse(raw)) as Partial<BankAbgleichResult>;
-  return {
-    dateiname: file.name,
-    zeitraum: parsed.zeitraum,
-    buchungen: (parsed.buchungen || []).map((b, i) => ({
-      ...b,
-      id: b.id || `bk-${Date.now()}-${i}`,
-    })),
+  const cfg = normalizeAiConfig(aiConfig);
+  const meta: GeminiCallMeta = {
+    aktion: 'KONTOAUSZUG',
+    requestSummary: `${file.name} (${file.mimeType})`,
+    contextCounts: getContextCounts(state),
   };
+  try {
+    const res = await callGemini(cfg, parts, true, meta);
+    const parsed = JSON.parse(cleanJsonResponse(res.text)) as Partial<BankAbgleichResult>;
+    const bankRes: BankAbgleichResult = {
+      dateiname: file.name,
+      zeitraum: parsed.zeitraum,
+      buchungen: (parsed.buchungen || []).map((b, i) => ({
+        ...b,
+        id: b.id || `bk-${Date.now()}-${i}`,
+      })),
+    };
+    addAiLog({
+      traceId: res._debug.traceId,
+      aktion: meta.aktion,
+      endpoint: res.endpoint,
+      requestSummary: meta.requestSummary,
+      status: 'SUCCESS',
+      durationMs: res.durationMs,
+      parsedResult: { zeitraum: bankRes.zeitraum, anzahlBuchungen: bankRes.buchungen.length },
+      _debug: res._debug,
+    });
+    return bankRes;
+  } catch (err) {
+    logCallError(err, meta, cfg);
+    throw err;
+  }
 }
 
 export interface HelperMessage {
@@ -965,9 +1197,32 @@ ${liveSnapshot}`;
     .map((m) => `${m.role === 'user' ? 'Nutzer' : 'KI-Helfer'}: ${m.text}`)
     .join('\n');
 
-  return callGemini(
-    aiConfig,
-    [{ text: `${systemText}\n\n${conversationText ? `Verlauf:\n${conversationText}\n\n` : ''}Nutzer: ${question}` }],
-    false
-  );
+  const cfg = normalizeAiConfig(aiConfig);
+  const meta: GeminiCallMeta = {
+    aktion: 'KI_HELFER',
+    requestSummary: question.slice(0, 140),
+    contextCounts: getContextCounts(state),
+  };
+  try {
+    const res = await callGemini(
+      cfg,
+      [{ text: `${systemText}\n\n${conversationText ? `Verlauf:\n${conversationText}\n\n` : ''}Nutzer: ${question}` }],
+      false,
+      meta
+    );
+    addAiLog({
+      traceId: res._debug.traceId,
+      aktion: meta.aktion,
+      endpoint: res.endpoint,
+      requestSummary: meta.requestSummary,
+      status: 'SUCCESS',
+      durationMs: res.durationMs,
+      parsedResult: res.text.slice(0, 240),
+      _debug: res._debug,
+    });
+    return res.text;
+  } catch (err) {
+    logCallError(err, meta, cfg);
+    throw err;
+  }
 }
