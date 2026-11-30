@@ -106,7 +106,7 @@ async function discoverGeminiModels(apiKey) {
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
+  const timer = setTimeout(() => controller.abort(), 5000);
   try {
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`,
@@ -228,16 +228,35 @@ async function callGeminiModel(apiKey, model, parts, opts) {
 }
 
 async function runGeminiFailover(apiKey, parts, jsonMode, responseSchema, traceId) {
+  const failoverStartedAt = Date.now();
   const hasMedia = parts.some((p) => p && typeof p === 'object' && 'inline_data' in p);
-  const timeoutMs = hasMedia ? 30000 : 18000;
+  const perModelTimeoutMs = hasMedia ? 14000 : 10000;
+  const maxTotalBudgetMs = 29000;
   const models = await discoverGeminiModels(apiKey);
+  const candidates = models.slice(0, 4);
   const tried = [];
   let lastError = 'Kein verfügbares Gemini-Modell gefunden.';
   let lastStatus = 502;
-  let lastModel = models[0] || 'unknown';
+  let lastModel = candidates[0] || 'unknown';
   let lastRawPreview = '';
 
-  for (const model of models.slice(0, 4)) {
+  console.log(
+    JSON.stringify({
+      traceId,
+      event: 'gemini_candidates',
+      candidates,
+      perModelTimeoutMs,
+    })
+  );
+
+  for (const model of candidates) {
+    const remainingBudget = maxTotalBudgetMs - (Date.now() - failoverStartedAt);
+    if (remainingBudget < 4000) {
+      lastError = `Gesamt-Zeitbudget im Worker erreicht nach [${tried.join(', ')}]`;
+      lastStatus = 504;
+      break;
+    }
+    const timeoutMs = Math.min(perModelTimeoutMs, remainingBudget);
     tried.push(model);
     lastModel = model;
     try {

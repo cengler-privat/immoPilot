@@ -202,7 +202,7 @@ async function callGemini(
   if (cfg.workerUrl?.trim()) {
     const base = cfg.workerUrl.trim().replace(/\/+$/, '');
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort('Worker Timeout (35s)'), 35000);
+    const timer = window.setTimeout(() => controller.abort('Worker Timeout (45s)'), 45000);
     try {
       const token = cfg.workerAccessToken?.trim();
       const res = await fetch(`${base}/api/analyze`, {
