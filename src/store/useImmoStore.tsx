@@ -27,6 +27,7 @@ import type {
   Wohnung,
 } from '../types/immo';
 import { calcVorauszahlungenFuerJahr, generateId, getZeitraumInJahr, isMieterAktiv, todayIso } from '../utils/format';
+import { mergeImmoStates } from '../utils/stateMerge';
 
 const STORAGE_DATA_KEY = 'immopilot_data_v1';
 const STORAGE_SETTINGS_KEY = 'immopilot_settings_v1';
@@ -316,6 +317,11 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const lastRemoteRef = useRef<ImmoDataState | null>(null);
+  const syncInFlightRef = useRef(false);
+  const queuedPushRef = useRef<ImmoDataState | null>(null);
+  const lastSyncAtRef = useRef(0);
+
   const pushToCloud = useCallback(
     async (snapshot: ImmoDataState) => {
       const scriptUrl = settingsRef.current.googleAppsScriptUrl.trim();
@@ -328,16 +334,46 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
         setSyncState('OFFLINE_QUEUED');
         return;
       }
+      // Serialisiere parallele Pushes sauber über eine 1-Slot-Queue
+      if (syncInFlightRef.current) {
+        queuedPushRef.current = snapshot;
+        return;
+      }
+      syncInFlightRef.current = true;
       setSyncState('SYNCING');
       setSyncError(null);
       try {
+        let stateToPush = snapshot;
+        // 3-Wege-ID-Merge vor dem Schreiben: holt zuerst den aktuellen Remote-Stand,
+        // damit neue Einträge vom anderen Gerät (Handy/Mac) niemals überschrieben werden!
+        try {
+          const { data: remote, meta: pullMeta } = await fetchAllFromSheets(
+            scriptUrl,
+            settingsRef.current.googleSyncSecret,
+            getProxyConfig()
+          );
+          saveMetaUrlsIfChanged(pullMeta);
+          if (remote) {
+            stateToPush = mergeImmoStates(lastRemoteRef.current, snapshot, remote);
+            if (stateToPush !== snapshot) {
+              dataRef.current = stateToPush;
+              setData(stateToPush);
+              persistLocal(stateToPush);
+            }
+          }
+        } catch {
+          // Falls Remote-Abruf vor Push scheitert (z.B. leeres Erst-Sheet), direkt lokalen Stand schreiben
+        }
+
         const meta = await syncAllToSheets(
           scriptUrl,
-          snapshot,
+          stateToPush,
           settingsRef.current.googleSyncSecret,
           getProxyConfig()
         );
         saveMetaUrlsIfChanged(meta);
+        lastRemoteRef.current = stateToPush;
+        lastSyncAtRef.current = Date.now();
         localStorage.removeItem(STORAGE_PENDING_SYNC_KEY);
         setSyncState('SYNCED');
         setLastSyncedAt(new Date().toISOString());
@@ -345,9 +381,16 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
         localStorage.setItem(STORAGE_PENDING_SYNC_KEY, '1');
         setSyncState('ERROR');
         setSyncError(err instanceof Error ? err.message : 'Sync-Fehler');
+      } finally {
+        syncInFlightRef.current = false;
+        if (queuedPushRef.current) {
+          const nextQueued = queuedPushRef.current;
+          queuedPushRef.current = null;
+          void pushToCloud(nextQueued);
+        }
       }
     },
-    [getProxyConfig, saveMetaUrlsIfChanged]
+    [getProxyConfig, persistLocal, saveMetaUrlsIfChanged]
   );
 
   const pullFromSheets = useCallback(async () => {
@@ -360,6 +403,8 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
       setSyncState('OFFLINE_QUEUED');
       return;
     }
+    if (syncInFlightRef.current) return;
+    syncInFlightRef.current = true;
     setSyncState('SYNCING');
     setSyncError(null);
     try {
@@ -370,14 +415,19 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
       );
       saveMetaUrlsIfChanged(meta);
       if (remote) {
+        lastRemoteRef.current = remote;
+        dataRef.current = remote;
         setData(remote);
         persistLocal(remote);
       }
+      lastSyncAtRef.current = Date.now();
       setSyncState('SYNCED');
       setLastSyncedAt(new Date().toISOString());
     } catch (err) {
       setSyncState('ERROR');
       setSyncError(err instanceof Error ? err.message : 'Abruf fehlgeschlagen');
+    } finally {
+      syncInFlightRef.current = false;
     }
   }, [getProxyConfig, persistLocal, saveMetaUrlsIfChanged]);
 
@@ -391,6 +441,29 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
         void pullFromSheets();
       }
     }
+  }, [pullFromSheets, pushToCloud]);
+
+  // Auto-Sync bei App-/Tab-Wechsel (Handy <-> Mac): zieht leise den neuesten Stand nach (max. alle 15s)
+  useEffect(() => {
+    const handleResume = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (!settingsRef.current.googleAppsScriptUrl.trim() || !navigator.onLine) return;
+      if (syncInFlightRef.current) return;
+      if (Date.now() - lastSyncAtRef.current < 15000) return;
+
+      const hasPending = localStorage.getItem(STORAGE_PENDING_SYNC_KEY) === '1';
+      if (hasPending) {
+        void pushToCloud(dataRef.current);
+      } else {
+        void pullFromSheets();
+      }
+    };
+    document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('focus', handleResume);
+    return () => {
+      document.removeEventListener('visibilitychange', handleResume);
+      window.removeEventListener('focus', handleResume);
+    };
   }, [pullFromSheets, pushToCloud]);
 
   // Online/Offline Listener (Keller-Modus -> Auto-Sync bei Netzrückkehr)
