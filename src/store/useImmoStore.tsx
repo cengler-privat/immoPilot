@@ -854,53 +854,153 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
               }
             }
 
-            // Stromzählerfoto -> Eigenheim-Zähler ODER Vermietungs-Zähler (inkl. Zählertausch!)
+            // Zähler- & Füllstandsfoto (Strom kWh, Wasser m³, Ölstand 0–170 -> Liter)
             if (analysis.typ === 'STROMZAEHLER' && analysis.zaehler_daten) {
               const zd = analysis.zaehler_daten;
-              if (wohnungId === 'EIGENHEIM') {
-                const stromTarget = prev.eigenheim_zaehler.find((z) => z.kategorie === 'STROM');
-                const mainVal = zd.stand_ht ?? zd.stand_gesamt ?? zd.stand_nt;
-                if (stromTarget && mainVal !== undefined) {
-                  nextEigenheimZaehler = prev.eigenheim_zaehler.map((z) =>
-                    z.id === stromTarget.id
-                      ? {
-                          ...z,
-                          zaehlernummer: zd.zaehlernummer || z.zaehlernummer,
-                          aktueller_stand: mainVal,
-                          aktueller_nebenwert: zd.stand_nt ?? z.aktueller_nebenwert,
-                          ablesedatum: analysis.belegdatum || todayIso(),
-                          historie: [
-                            ...z.historie,
-                            {
-                              datum: analysis.belegdatum || todayIso(),
-                              wert: mainVal,
-                              wert_neben: zd.stand_nt,
-                              dokument_id: docId,
-                              notiz: 'KI-Foto-Scan (Eigenheim)',
-                            },
-                          ],
-                        }
-                      : z
-                  );
+              const kat = zd.kategorie || (zd.typ === 'WASSERZAEHLER' ? 'WASSER' : 'STROM');
+              const ableseDatum = analysis.belegdatum || todayIso();
+
+              if (kat === 'OELTANK') {
+                const oelTarget = prev.eigenheim_zaehler.find((z) => z.kategorie === 'OELTANK');
+                const cap = oelTarget?.kapazitaet_liter || 7000;
+                const maxSkala = oelTarget?.skala_max_cm || 170;
+                const skala = zd.skala_wert;
+                const liter =
+                  zd.stand_gesamt !== undefined
+                    ? Math.round(zd.stand_gesamt)
+                    : skala !== undefined
+                      ? Math.round((Math.max(0, Math.min(maxSkala, skala)) / maxSkala) * cap)
+                      : undefined;
+                if (liter !== undefined) {
+                  const note =
+                    skala !== undefined
+                      ? `KI-Foto-Scan (Skala ${skala}/${maxSkala} → ${liter} L)`
+                      : `KI-Foto-Scan (${liter} L)`;
+                  if (oelTarget) {
+                    nextEigenheimZaehler = prev.eigenheim_zaehler.map((z) =>
+                      z.id === oelTarget.id
+                        ? {
+                            ...z,
+                            skala_max_cm: z.skala_max_cm || 170,
+                            kapazitaet_liter: z.kapazitaet_liter || 7000,
+                            aktueller_stand: liter,
+                            aktueller_skala_cm: skala ?? z.aktueller_skala_cm,
+                            ablesedatum: ableseDatum,
+                            historie: [
+                              ...z.historie,
+                              {
+                                datum: ableseDatum,
+                                wert: liter,
+                                dokument_id: docId,
+                                notiz: note,
+                              },
+                            ],
+                          }
+                        : z
+                    );
+                  } else {
+                    nextEigenheimZaehler = [
+                      ...prev.eigenheim_zaehler,
+                      {
+                        id: generateId('EIZ'),
+                        kategorie: 'OELTANK',
+                        bezeichnung: 'Heizöltank (7.000 L)',
+                        einheit: 'L',
+                        aktueller_stand: liter,
+                        kapazitaet_liter: 7000,
+                        skala_max_cm: 170,
+                        aktueller_skala_cm: skala,
+                        ablesedatum: ableseDatum,
+                        historie: [
+                          {
+                            datum: ableseDatum,
+                            wert: liter,
+                            dokument_id: docId,
+                            notiz: note,
+                          },
+                        ],
+                      },
+                    ];
+                  }
+                }
+              } else if (wohnungId === 'EIGENHEIM') {
+                const targetKat = kat === 'WASSER' ? 'WASSER' : 'STROM';
+                const target = prev.eigenheim_zaehler.find((z) => z.kategorie === targetKat);
+                const mainVal =
+                  targetKat === 'WASSER'
+                    ? zd.stand_gesamt ?? zd.stand_ht
+                    : zd.stand_ht ?? zd.stand_gesamt ?? zd.stand_nt;
+                if (mainVal !== undefined) {
+                  if (target) {
+                    nextEigenheimZaehler = prev.eigenheim_zaehler.map((z) =>
+                      z.id === target.id
+                        ? {
+                            ...z,
+                            zaehlernummer: zd.zaehlernummer || z.zaehlernummer,
+                            aktueller_stand: mainVal,
+                            aktueller_nebenwert:
+                              targetKat === 'STROM' ? zd.stand_nt ?? z.aktueller_nebenwert : z.aktueller_nebenwert,
+                            ablesedatum: ableseDatum,
+                            historie: [
+                              ...z.historie,
+                              {
+                                datum: ableseDatum,
+                                wert: mainVal,
+                                wert_neben: targetKat === 'STROM' ? zd.stand_nt : undefined,
+                                dokument_id: docId,
+                                notiz: `KI-Foto-Scan (${targetKat === 'WASSER' ? 'Wasser' : 'Strom'} Eigenheim)`,
+                              },
+                            ],
+                          }
+                        : z
+                    );
+                  } else {
+                    nextEigenheimZaehler = [
+                      ...prev.eigenheim_zaehler,
+                      {
+                        id: generateId('EIZ'),
+                        kategorie: targetKat,
+                        bezeichnung: targetKat === 'WASSER' ? 'Wasserzähler Eigenheim' : 'Stromzähler Eigenheim',
+                        zaehlernummer: zd.zaehlernummer,
+                        einheit: targetKat === 'WASSER' ? 'm³' : 'kWh',
+                        aktueller_stand: mainVal,
+                        aktueller_nebenwert: targetKat === 'STROM' ? zd.stand_nt : undefined,
+                        ablesedatum: ableseDatum,
+                        historie: [
+                          {
+                            datum: ableseDatum,
+                            wert: mainVal,
+                            wert_neben: targetKat === 'STROM' ? zd.stand_nt : undefined,
+                            dokument_id: docId,
+                            notiz: 'KI-Foto-Scan (Eigenheim)',
+                          },
+                        ],
+                      },
+                    ];
+                  }
                 }
               } else if (exchangeZaehlerId) {
+                const isWater = kat === 'WASSER';
                 const newMeterId = generateId('ZHL');
                 const newMeter: Stromzaehler = {
                   zaehler_id: newMeterId,
                   wohnung_id: wohnungId,
                   zaehlernummer: zd.zaehlernummer || `Z-${Date.now().toString().slice(-6)}`,
-                  typ: zd.typ || (zd.stand_ht !== undefined || zd.stand_nt !== undefined ? 'DIGITAL_HT_NT' : 'DREHSTROM_ANALOG'),
+                  typ: isWater
+                    ? 'WASSERZAEHLER'
+                    : zd.typ || (zd.stand_ht !== undefined || zd.stand_nt !== undefined ? 'DIGITAL_HT_NT' : 'DREHSTROM_ANALOG'),
+                  einheit: isWater ? 'm³' : 'kWh',
                   status: 'AKTIV',
-                  letzter_stand_ht: zd.stand_ht,
-                  letzter_stand_nt: zd.stand_nt,
+                  letzter_stand_ht: isWater ? undefined : zd.stand_ht,
+                  letzter_stand_nt: isWater ? undefined : zd.stand_nt,
                   letzter_stand_gesamt: zd.stand_gesamt,
-                  ablesedatum: analysis.belegdatum || todayIso(),
+                  ablesedatum: ableseDatum,
                   dokument_id: docId,
                   historie: [
                     {
-                      datum: analysis.belegdatum || todayIso(),
-                      stand_ht: zd.stand_ht,
-                      stand_nt: zd.stand_nt,
+                      datum: ableseDatum,
+                      stand_ht: isWater ? undefined : zd.stand_ht,
+                      stand_nt: isWater ? undefined : zd.stand_nt,
                       stand_gesamt: zd.stand_gesamt,
                       dokument_id: docId,
                       notiz: 'Zählertausch per KI-Foto-Scan',
@@ -914,13 +1014,14 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
                       ? {
                           ...z,
                           status: 'AUSGEBAUT' as const,
-                          ausbaudatum: analysis.belegdatum || todayIso(),
+                          ausbaudatum: ableseDatum,
                           ersetzt_durch: newMeter.zaehlernummer,
                         }
                       : z
                   ),
                 ];
               } else {
+                const isWater = kat === 'WASSER';
                 const existing = zd.zaehlernummer
                   ? prev.stromzaehler.find(
                       (z) =>
@@ -934,20 +1035,21 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
                     z.zaehler_id === existing.zaehler_id
                       ? {
                           ...z,
-                          letzter_stand_ht: zd.stand_ht ?? z.letzter_stand_ht,
-                          letzter_stand_nt: zd.stand_nt ?? z.letzter_stand_nt,
+                          einheit: isWater ? 'm³' : z.einheit || 'kWh',
+                          letzter_stand_ht: isWater ? z.letzter_stand_ht : zd.stand_ht ?? z.letzter_stand_ht,
+                          letzter_stand_nt: isWater ? z.letzter_stand_nt : zd.stand_nt ?? z.letzter_stand_nt,
                           letzter_stand_gesamt: zd.stand_gesamt ?? z.letzter_stand_gesamt,
-                          ablesedatum: analysis.belegdatum || todayIso(),
+                          ablesedatum: ableseDatum,
                           dokument_id: docId,
                           historie: [
                             ...z.historie,
                             {
-                              datum: analysis.belegdatum || todayIso(),
-                              stand_ht: zd.stand_ht,
-                              stand_nt: zd.stand_nt,
+                              datum: ableseDatum,
+                              stand_ht: isWater ? undefined : zd.stand_ht,
+                              stand_nt: isWater ? undefined : zd.stand_nt,
                               stand_gesamt: zd.stand_gesamt,
                               dokument_id: docId,
-                              notiz: 'KI-Zählerfoto-Scan',
+                              notiz: isWater ? 'KI-Wasserzähler-Scan' : 'KI-Zählerfoto-Scan',
                             },
                           ],
                         }
@@ -958,21 +1060,24 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
                     zaehler_id: generateId('ZHL'),
                     wohnung_id: wohnungId,
                     zaehlernummer: zd.zaehlernummer || `Z-${Date.now().toString().slice(-6)}`,
-                    typ: zd.typ || (zd.stand_ht !== undefined || zd.stand_nt !== undefined ? 'DIGITAL_HT_NT' : 'DREHSTROM_ANALOG'),
+                    typ: isWater
+                      ? 'WASSERZAEHLER'
+                      : zd.typ || (zd.stand_ht !== undefined || zd.stand_nt !== undefined ? 'DIGITAL_HT_NT' : 'DREHSTROM_ANALOG'),
+                    einheit: isWater ? 'm³' : 'kWh',
                     status: 'AKTIV',
-                    letzter_stand_ht: zd.stand_ht,
-                    letzter_stand_nt: zd.stand_nt,
+                    letzter_stand_ht: isWater ? undefined : zd.stand_ht,
+                    letzter_stand_nt: isWater ? undefined : zd.stand_nt,
                     letzter_stand_gesamt: zd.stand_gesamt,
-                    ablesedatum: analysis.belegdatum || todayIso(),
+                    ablesedatum: ableseDatum,
                     dokument_id: docId,
                     historie: [
                       {
-                        datum: analysis.belegdatum || todayIso(),
-                        stand_ht: zd.stand_ht,
-                        stand_nt: zd.stand_nt,
+                        datum: ableseDatum,
+                        stand_ht: isWater ? undefined : zd.stand_ht,
+                        stand_nt: isWater ? undefined : zd.stand_nt,
                         stand_gesamt: zd.stand_gesamt,
                         dokument_id: docId,
-                        notiz: 'Erstanlage per KI-Foto-Scan',
+                        notiz: isWater ? 'Erstanlage Wasserzähler (KI-Scan)' : 'Erstanlage per KI-Foto-Scan',
                       },
                     ],
                   };

@@ -3,16 +3,26 @@ import {
   AlertTriangle,
   Building2,
   Check,
+  Droplets,
   FileText,
+  Flame,
   Home,
   Loader2,
+  Plus,
   Sparkles,
   User,
   Users,
   X,
+  Zap,
 } from 'lucide-react';
 import { useImmo } from '../store/useImmoStore';
-import type { DocumentAnalysisResult, DokumentTyp, UploadedSourceFile } from '../types/immo';
+import type {
+  DocumentAnalysisResult,
+  DokumentTyp,
+  ObjektTyp,
+  UploadedSourceFile,
+  ZaehlerFotoKategorie,
+} from '../types/immo';
 import { formatEur, isMieterAktiv } from '../utils/format';
 
 interface ZuordnungsKarteProps {
@@ -27,10 +37,25 @@ const DOC_TYPES: Array<{ id: DokumentTyp; label: string }> = [
   { id: 'STEUERBELEG', label: 'Steuerbeleg' },
   { id: 'HANDWERKER', label: 'Handwerker' },
   { id: 'MIETVERTRAG', label: 'Mietvertrag' },
-  { id: 'STROMZAEHLER', label: 'Stromzähler' },
+  { id: 'STROMZAEHLER', label: 'Zählerstand' },
   { id: 'KORRESPONDENZ', label: 'Korrespondenz' },
   { id: 'SONSTIGES', label: 'Sonstiges' },
 ];
+
+function guessInitialZaehlerKategorie(a: DocumentAnalysisResult): ZaehlerFotoKategorie {
+  if (a.zaehler_daten?.kategorie) return a.zaehler_daten.kategorie;
+  const txt = `${a.titel} ${a.zusammenfassung} ${a.reason || ''}`.toLowerCase();
+  if (/(öl|oel|tank|peilstab|füllstand|fuellstand)/i.test(txt)) return 'OELTANK';
+  if (/(wasser|m³|m3)/i.test(txt)) return 'WASSER';
+  return 'STROM';
+}
+
+function parseOptionalNumber(raw: string): number | undefined {
+  const cleaned = raw.trim().replace(',', '.');
+  if (!cleaned) return undefined;
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? n : undefined;
+}
 
 export function ZuordnungsKarte({
   file,
@@ -52,7 +77,78 @@ export function ZuordnungsKarte({
   const [ruleText, setRuleText] = useState('');
   const [saving, setSaving] = useState(false);
 
-  // 3-Wege-Flow für unbekannte Stromzähler: Erstanlage | Zählertausch | Neue Wohnung
+  // Zählerdaten (Strom / Wasser / Ölstand 0–170 -> Liter)
+  const oelTank = useMemo(
+    () => data.eigenheim_zaehler.find((z) => z.kategorie === 'OELTANK'),
+    [data.eigenheim_zaehler]
+  );
+  const oelKapazitaet = oelTank?.kapazitaet_liter || 7000;
+  const oelSkalaMax = oelTank?.skala_max_cm || 170;
+
+  const [zaehlerKategorie, setZaehlerKategorie] = useState<ZaehlerFotoKategorie>(() =>
+    guessInitialZaehlerKategorie(initialAnalysis)
+  );
+  const [zaehlerNr, setZaehlerNr] = useState<string>(
+    initialAnalysis.zaehler_daten?.zaehlernummer || ''
+  );
+  const [standHtStr, setStandHtStr] = useState<string>(
+    initialAnalysis.zaehler_daten?.stand_ht !== undefined &&
+      initialAnalysis.zaehler_daten?.stand_ht !== null
+      ? String(initialAnalysis.zaehler_daten.stand_ht)
+      : ''
+  );
+  const [standNtStr, setStandNtStr] = useState<string>(
+    initialAnalysis.zaehler_daten?.stand_nt !== undefined &&
+      initialAnalysis.zaehler_daten?.stand_nt !== null
+      ? String(initialAnalysis.zaehler_daten.stand_nt)
+      : ''
+  );
+  const [standGesamtStr, setStandGesamtStr] = useState<string>(
+    initialAnalysis.zaehler_daten?.stand_gesamt !== undefined &&
+      initialAnalysis.zaehler_daten?.stand_gesamt !== null
+      ? String(initialAnalysis.zaehler_daten.stand_gesamt)
+      : ''
+  );
+  const [skalaWertStr, setSkalaWertStr] = useState<string>(
+    initialAnalysis.zaehler_daten?.skala_wert !== undefined &&
+      initialAnalysis.zaehler_daten?.skala_wert !== null
+      ? String(initialAnalysis.zaehler_daten.skala_wert)
+      : ''
+  );
+
+  // Schnell-Anlage für ein neues Objekt direkt in der Zuordnungskarte (für jeden Belegtyp!)
+  const [showQuickNewObj, setShowQuickNewObj] = useState(false);
+  const [newObjNr, setNewObjNr] = useState(() =>
+    String(data.wohnungen.length + 1).padStart(3, '0')
+  );
+  const [newObjLage, setNewObjLage] = useState('');
+  const [newObjTyp, setNewObjTyp] = useState<ObjektTyp>('MIETE');
+  const [newObjStrasse, setNewObjStrasse] = useState(data.wohnungen[0]?.strasse_hausnr || '');
+  const [newObjOwner, setNewObjOwner] = useState<'ICH' | 'MUTTER'>('ICH');
+
+  const handleQuickCreateObjekt = () => {
+    if (!newObjLage.trim()) return;
+    const created = addWohnung({
+      objekt_typ: newObjTyp,
+      eigentuemer: newObjOwner,
+      strasse_hausnr: newObjStrasse.trim() || 'Hauptstr. 1',
+      plz_ort: data.wohnungen[0]?.plz_ort || '',
+      wohnungs_nr: newObjNr.trim() || String(data.wohnungen.length + 1).padStart(3, '0'),
+      lage: newObjLage.trim(),
+      wohnflaeche_qm: 65,
+      baujahr: 1995,
+      me_anteil: 100,
+      grundsteuer_jahr: 0,
+      breitbandkabel_jahr: 0,
+    });
+    setWohnungId(created.wohnung_id);
+    setMieterId('');
+    setShowQuickNewObj(false);
+    setNewObjLage('');
+    setNewObjNr(String(data.wohnungen.length + 2).padStart(3, '0'));
+  };
+
+  // 3-Wege-Flow für unbekannte Strom-/Wasserzähler: Erstanlage | Zählertausch | Neue Wohnung
   const [zaehlerMode, setZaehlerMode] = useState<'NEU' | 'TAUSCH' | 'NEUE_WHG'>('NEU');
   const [exchangeId, setExchangeId] = useState<string>(
     data.stromzaehler.find((z) => z.status !== 'AUSGEBAUT')?.zaehler_id || ''
@@ -70,11 +166,11 @@ export function ZuordnungsKarte({
   );
 
   const isUnknownMeter = useMemo(() => {
-    if (typ !== 'STROMZAEHLER') return false;
-    const nr = initialAnalysis.zaehler_daten?.zaehlernummer?.replace(/\s+/g, '').toLowerCase();
+    if (typ !== 'STROMZAEHLER' || zaehlerKategorie === 'OELTANK') return false;
+    const nr = zaehlerNr.replace(/\s+/g, '').toLowerCase();
     if (!nr) return true;
     return !activeMeters.some((z) => z.zaehlernummer.replace(/\s+/g, '').toLowerCase() === nr);
-  }, [activeMeters, initialAnalysis.zaehler_daten?.zaehlernummer, typ]);
+  }, [activeMeters, zaehlerNr, typ, zaehlerKategorie]);
 
   const filteredMieter = useMemo(() => {
     if (wohnungId === 'HAUS' || wohnungId === 'EIGENHEIM') return [];
@@ -123,6 +219,42 @@ export function ZuordnungsKarte({
         addKiRegel(autoRule);
       }
 
+      const parsedSkala = parseOptionalNumber(skalaWertStr);
+      const parsedGesamt = parseOptionalNumber(standGesamtStr);
+      const computedOelLiter =
+        zaehlerKategorie === 'OELTANK'
+          ? parsedGesamt !== undefined
+            ? Math.round(parsedGesamt)
+            : parsedSkala !== undefined
+              ? Math.round((Math.max(0, Math.min(oelSkalaMax, parsedSkala)) / oelSkalaMax) * oelKapazitaet)
+              : undefined
+          : parsedGesamt;
+
+      const updatedZaehlerDaten =
+        typ === 'STROMZAEHLER'
+          ? {
+              ...initialAnalysis.zaehler_daten,
+              kategorie: zaehlerKategorie,
+              zaehlernummer: zaehlerNr.trim() || undefined,
+              einheit: (zaehlerKategorie === 'OELTANK'
+                ? 'L'
+                : zaehlerKategorie === 'WASSER'
+                  ? 'm³'
+                  : 'kWh') as 'kWh' | 'm³' | 'L',
+              typ:
+                zaehlerKategorie === 'WASSER'
+                  ? ('WASSERZAEHLER' as const)
+                  : parseOptionalNumber(standHtStr) !== undefined ||
+                      parseOptionalNumber(standNtStr) !== undefined
+                    ? ('DIGITAL_HT_NT' as const)
+                    : ('DREHSTROM_ANALOG' as const),
+              stand_ht: zaehlerKategorie === 'STROM' ? parseOptionalNumber(standHtStr) : undefined,
+              stand_nt: zaehlerKategorie === 'STROM' ? parseOptionalNumber(standNtStr) : undefined,
+              stand_gesamt: computedOelLiter,
+              skala_wert: zaehlerKategorie === 'OELTANK' ? parsedSkala : undefined,
+            }
+          : initialAnalysis.zaehler_daten;
+
       await onConfirm(
         {
           ...initialAnalysis,
@@ -133,6 +265,7 @@ export function ZuordnungsKarte({
           titel: titel.trim() || file.name,
           betrag: Number.isFinite(parsedBetrag) ? parsedBetrag : undefined,
           belegdatum,
+          zaehler_daten: updatedZaehlerDaten,
           needsConfirmation: false,
         },
         targetExchangeId
@@ -296,7 +429,85 @@ export function ZuordnungsKarte({
               Whg {w.wohnungs_nr} · {w.lage}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => setShowQuickNewObj((v) => !v)}
+            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+              showQuickNewObj
+                ? 'border border-[#EAB308] bg-[#EAB308]/20 text-[#FACC15]'
+                : 'border border-dashed border-[#EAB308]/50 bg-[#0E121B] text-[#FACC15] hover:bg-[#EAB308]/10'
+            }`}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Neues Objekt
+          </button>
         </div>
+
+        {/* Inline Schnell-Anlage eines neuen Objekts */}
+        {showQuickNewObj && (
+          <div className="mt-2.5 space-y-2 rounded-xl border border-[#EAB308]/40 bg-[#0E121B] p-3 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-[#FACC15]">Neues Objekt direkt anlegen</span>
+              <button
+                type="button"
+                onClick={() => setShowQuickNewObj(false)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                value={newObjNr}
+                onChange={(e) => setNewObjNr(e.target.value)}
+                placeholder="Nr. (z.B. 001)"
+                className="rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-xs text-white focus:border-[#EAB308] focus:outline-none"
+              />
+              <input
+                value={newObjLage}
+                onChange={(e) => setNewObjLage(e.target.value)}
+                placeholder="Bezeichnung / Lage (z.B. EG links)*"
+                className="rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-xs text-white focus:border-[#EAB308] focus:outline-none"
+              />
+              <input
+                value={newObjStrasse}
+                onChange={(e) => setNewObjStrasse(e.target.value)}
+                placeholder="Straße / Hausnr."
+                className="rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-xs text-white focus:border-[#EAB308] focus:outline-none"
+              />
+              <div className="grid grid-cols-2 gap-1.5">
+                <select
+                  value={newObjTyp}
+                  onChange={(e) => setNewObjTyp(e.target.value as ObjektTyp)}
+                  className="rounded-lg border border-[#262E42] bg-[#141925] px-2 py-1.5 text-xs text-white"
+                >
+                  <option value="MIETE">Mietobjekt</option>
+                  <option value="EIGEN">Eigenheim</option>
+                  <option value="FERIEN">Ferienwhg</option>
+                </select>
+                <select
+                  value={newObjOwner}
+                  onChange={(e) => setNewObjOwner(e.target.value as 'ICH' | 'MUTTER')}
+                  className="rounded-lg border border-[#262E42] bg-[#141925] px-2 py-1.5 text-xs text-white"
+                >
+                  <option value="ICH">ICH</option>
+                  <option value="MUTTER">MUTTER</option>
+                </select>
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                disabled={!newObjLage.trim()}
+                onClick={handleQuickCreateObjekt}
+                className="inline-flex items-center gap-1 rounded-lg bg-[#EAB308] px-3 py-1.5 text-[11px] font-semibold text-[#090B10] hover:bg-[#FACC15] disabled:opacity-40"
+              >
+                <Check className="h-3.5 w-3.5" />
+                Anlegen &amp; auswählen
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 3-Wege Zähler-Aktion bei unbekanntem Stromzähler */}
@@ -450,17 +661,176 @@ export function ZuordnungsKarte({
         </div>
       )}
 
-      {initialAnalysis.zaehler_daten &&
-        (initialAnalysis.zaehler_daten.stand_ht !== undefined ||
-          initialAnalysis.zaehler_daten.stand_gesamt !== undefined) && (
-          <div className="mb-3 rounded-xl border border-[#262E42] bg-[#0E121B] p-2.5 text-xs text-slate-200">
-            <span className="font-medium text-[#FACC15]">Zählerfoto erkannt:</span>{' '}
-            {initialAnalysis.zaehler_daten.zaehlernummer || 'Nr. offen'} ·{' '}
-            {initialAnalysis.zaehler_daten.stand_ht !== undefined
-              ? `HT ${initialAnalysis.zaehler_daten.stand_ht} / NT ${initialAnalysis.zaehler_daten.stand_nt ?? '–'} kWh`
-              : `${initialAnalysis.zaehler_daten.stand_gesamt} kWh`}
+      {/* Editierbare Zählerdaten (Strom kWh / Wasser m³ / Ölstand 0–170 → Liter) */}
+      {typ === 'STROMZAEHLER' && (
+        <div className="mb-3 space-y-2.5 rounded-xl border border-[#EAB308]/35 bg-[#0E121B] p-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-[#FACC15]">Zähler- &amp; Füllstandsdaten</span>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setZaehlerKategorie('STROM')}
+                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium ${
+                  zaehlerKategorie === 'STROM'
+                    ? 'bg-[#EAB308] text-[#090B10]'
+                    : 'border border-[#262E42] bg-[#141925] text-slate-300'
+                }`}
+              >
+                <Zap className="h-3 w-3" /> Strom (kWh)
+              </button>
+              <button
+                type="button"
+                onClick={() => setZaehlerKategorie('WASSER')}
+                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium ${
+                  zaehlerKategorie === 'WASSER'
+                    ? 'bg-sky-400 text-[#090B10]'
+                    : 'border border-[#262E42] bg-[#141925] text-slate-300'
+                }`}
+              >
+                <Droplets className="h-3 w-3" /> Wasser (m³)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setZaehlerKategorie('OELTANK');
+                  if (wohnungId === 'HAUS') setWohnungId('EIGENHEIM');
+                }}
+                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium ${
+                  zaehlerKategorie === 'OELTANK'
+                    ? 'bg-amber-400 text-[#090B10]'
+                    : 'border border-[#262E42] bg-[#141925] text-slate-300'
+                }`}
+              >
+                <Flame className="h-3 w-3" /> Ölstand (0–{oelSkalaMax} → L)
+              </button>
+            </div>
           </div>
-        )}
+
+          {zaehlerKategorie === 'STROM' && (
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <div className="col-span-2 sm:col-span-1">
+                <label className="mb-1 block text-[10px] text-slate-400">Zählernummer</label>
+                <input
+                  value={zaehlerNr}
+                  onChange={(e) => setZaehlerNr(e.target.value)}
+                  placeholder="z.B. 1EMH..."
+                  className="w-full rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-xs text-white"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[10px] text-slate-400">HT (kWh)</label>
+                <input
+                  inputMode="decimal"
+                  value={standHtStr}
+                  onChange={(e) => setStandHtStr(e.target.value)}
+                  placeholder="OBIS 1.8.1"
+                  className="tabular-nums w-full rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-xs text-white"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[10px] text-slate-400">NT (kWh)</label>
+                <input
+                  inputMode="decimal"
+                  value={standNtStr}
+                  onChange={(e) => setStandNtStr(e.target.value)}
+                  placeholder="OBIS 1.8.2"
+                  className="tabular-nums w-full rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-xs text-white"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[10px] text-slate-400">Gesamt (kWh)</label>
+                <input
+                  inputMode="decimal"
+                  value={standGesamtStr}
+                  onChange={(e) => setStandGesamtStr(e.target.value)}
+                  placeholder="Analog"
+                  className="tabular-nums w-full rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-xs text-white"
+                />
+              </div>
+            </div>
+          )}
+
+          {zaehlerKategorie === 'WASSER' && (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-[10px] text-slate-400">Zählernummer</label>
+                <input
+                  value={zaehlerNr}
+                  onChange={(e) => setZaehlerNr(e.target.value)}
+                  placeholder="z.B. CH-MI001-17075"
+                  className="w-full rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-xs text-white"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[10px] text-slate-400">Zählerstand (m³)</label>
+                <input
+                  inputMode="decimal"
+                  value={standGesamtStr}
+                  onChange={(e) => setStandGesamtStr(e.target.value)}
+                  placeholder="z.B. 433,2"
+                  className="tabular-nums w-full rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-xs text-white"
+                />
+              </div>
+            </div>
+          )}
+
+          {zaehlerKategorie === 'OELTANK' && (
+            <div className="space-y-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[10px] text-slate-400">
+                    Skalenwert (0 – {oelSkalaMax})
+                  </label>
+                  <input
+                    inputMode="decimal"
+                    value={skalaWertStr}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSkalaWertStr(val);
+                      const num = parseOptionalNumber(val);
+                      if (num !== undefined) {
+                        const clamped = Math.max(0, Math.min(oelSkalaMax, num));
+                        setStandGesamtStr(String(Math.round((clamped / oelSkalaMax) * oelKapazitaet)));
+                      }
+                    }}
+                    placeholder={`0 bis ${oelSkalaMax}`}
+                    className="tabular-nums w-full rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] text-slate-400">
+                    Umgerechnet in Liter (Tank {oelKapazitaet.toLocaleString('de-DE')} L)
+                  </label>
+                  <input
+                    inputMode="decimal"
+                    value={standGesamtStr}
+                    onChange={(e) => setStandGesamtStr(e.target.value)}
+                    placeholder="z.B. 3500"
+                    className="tabular-nums w-full rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-xs text-white"
+                  />
+                </div>
+              </div>
+              {(() => {
+                const s = parseOptionalNumber(skalaWertStr);
+                const l = parseOptionalNumber(standGesamtStr);
+                if (s === undefined && l === undefined) return null;
+                const liters =
+                  l !== undefined
+                    ? Math.round(l)
+                    : Math.round((Math.max(0, Math.min(oelSkalaMax, s || 0)) / oelSkalaMax) * oelKapazitaet);
+                const pct = Math.min(100, Math.max(0, Math.round((liters / oelKapazitaet) * 100)));
+                return (
+                  <div className="rounded-lg bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
+                    🛢️ Füllstand: <strong>{liters.toLocaleString('de-DE')} L</strong> ({pct} % von{' '}
+                    {oelKapazitaet.toLocaleString('de-DE')} L)
+                    {s !== undefined ? ` · Skala ${s} / ${oelSkalaMax}` : ''}
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Selbstlernende KI: Als Regel merken */}
       <div className="mb-3 rounded-xl border border-[#262E42] bg-[#0E121B] p-2.5 text-xs">

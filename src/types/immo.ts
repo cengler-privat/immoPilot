@@ -99,7 +99,9 @@ export interface Dokument {
   quelle: UploadQuelle;
 }
 
-export type StromzaehlerTyp = 'DIGITAL_HT_NT' | 'DREHSTROM_ANALOG';
+export type StromzaehlerTyp = 'DIGITAL_HT_NT' | 'DREHSTROM_ANALOG' | 'WASSERZAEHLER';
+
+export type ZaehlerFotoKategorie = 'STROM' | 'WASSER' | 'OELTANK';
 
 export interface ZaehlerAblesung {
   datum: string;
@@ -115,6 +117,7 @@ export interface Stromzaehler {
   wohnung_id: ObjektZuordnung;
   zaehlernummer: string;
   typ: StromzaehlerTyp;
+  einheit?: 'kWh' | 'm³'; // Default: 'kWh'
   status?: 'AKTIV' | 'AUSGEBAUT';
   ausbaudatum?: string;
   ersetzt_durch?: string;
@@ -172,7 +175,7 @@ export interface EigenheimZaehler {
   aktueller_nebenwert?: number; // z.B. PV Einspeisung 2.8.0 (kWh)
   nebenwert_label?: string;
   kapazitaet_liter?: number; // z.B. 7000 L Öltank
-  skala_max_cm?: number; // z.B. 150 cm mechanische Skala
+  skala_max_cm?: number; // z.B. 170 (0–170 mechanische Skala)
   reserve_bodensatz_liter?: number; // z.B. 350 L nicht nutzbarer Bodensatz
   aktueller_skala_cm?: number;
   pv_kwp?: number; // z.B. 18.6 kWp
@@ -378,13 +381,16 @@ export interface DocumentAnalysisResult {
   kontakt_name_vorschlag?: string;
   abzugsfaehig?: boolean;
   steuer_kategorie?: string;
-  // Optional extrahierte Zählerdaten
+  // Optional extrahierte Zählerdaten (Strom, Wasser, Ölstand)
   zaehler_daten?: {
+    kategorie?: ZaehlerFotoKategorie;
     zaehlernummer?: string;
     typ?: StromzaehlerTyp;
+    einheit?: 'kWh' | 'm³' | 'L';
     stand_ht?: number;
     stand_nt?: number;
     stand_gesamt?: number;
+    skala_wert?: number; // 0..170 bei mechanischer Ölstand-Anzeige (7.000 L Tank)
   };
   // Optional extrahierte HV-NK-Positionen
   nk_daten?: {

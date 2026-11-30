@@ -44,7 +44,7 @@ import { downloadCsv, formatDateDe, formatEur, getWohnungLabel, todayIso } from 
  */
 function interpolateOilLiters(skalaCm: number, tank: EigenheimZaehler): number {
   const cap = tank.kapazitaet_liter || 7000;
-  const maxCm = tank.skala_max_cm || 150;
+  const maxCm = tank.skala_max_cm || 170;
   const pts = [
     { skala_cm: 0, liter: 0 },
     ...(tank.kalibrierpunkte || []),
@@ -419,7 +419,8 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
       letzter_stand_ht: zTyp === 'DIGITAL_HT_NT' && zHt ? Number(zHt.replace(',', '.')) : undefined,
       letzter_stand_nt: zTyp === 'DIGITAL_HT_NT' && zNt ? Number(zNt.replace(',', '.')) : undefined,
       letzter_stand_gesamt:
-        zTyp === 'DREHSTROM_ANALOG' && zGesamt ? Number(zGesamt.replace(',', '.')) : undefined,
+        zTyp !== 'DIGITAL_HT_NT' && zGesamt ? Number(zGesamt.replace(',', '.')) : undefined,
+      einheit: (zTyp === 'WASSERZAEHLER' ? 'm³' : 'kWh') as 'kWh' | 'm³',
       ablesedatum: todayIso(),
     };
 
@@ -452,7 +453,7 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
     const nextHt =
       readingTarget.typ === 'DIGITAL_HT_NT' && rHt ? Number(rHt.replace(',', '.')) : undefined;
     const nextGesamt =
-      readingTarget.typ === 'DREHSTROM_ANALOG' && rGesamt
+      readingTarget.typ !== 'DIGITAL_HT_NT' && rGesamt
         ? Number(rGesamt.replace(',', '.'))
         : undefined;
     const warn =
@@ -772,7 +773,7 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
                               {z.reserve_bodensatz_liter ? ` (Reserve ${z.reserve_bodensatz_liter} L)` : ''}
                             </span>
                             <span>
-                              Skala: {z.aktueller_skala_cm ?? '–'}/{z.skala_max_cm || 150} cm ·{' '}
+                              Skala: {z.aktueller_skala_cm ?? '–'}/{z.skala_max_cm || 170} ·{' '}
                               {(z.kalibrierpunkte || []).length} Stützpunkte
                             </span>
                           </div>
@@ -1928,7 +1929,8 @@ export function ZaehlerView({ onOpenSettings }: ZaehlerViewProps) {
                   className="w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 text-white"
                 >
                   <option value="DIGITAL_HT_NT">Digital HT/NT (1.8.1/1.8.2)</option>
-                  <option value="DREHSTROM_ANALOG">Drehstrom Analog</option>
+                  <option value="DREHSTROM_ANALOG">Drehstrom Analog (kWh)</option>
+                  <option value="WASSERZAEHLER">Wasserzähler (m³)</option>
                 </select>
               </div>
 

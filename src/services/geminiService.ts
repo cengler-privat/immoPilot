@@ -689,13 +689,19 @@ export async function analyzeUploadedDocument(
     if (!hintType) {
       if (/(hv|wohngeld|nebenkosten|abrechnung|thermomess)/i.test(lowerName)) guessedType = 'HV_ABRECHNUNG';
       else if (/(mietvertrag|vertrag)/i.test(lowerName)) guessedType = 'MIETVERTRAG';
-      else if (/(zähler|zaehler|strom|obis|kwh)/i.test(lowerName)) guessedType = 'STROMZAEHLER';
+      else if (/(zähler|zaehler|strom|obis|kwh|wasser|oel|öl|tank|peil)/i.test(lowerName))
+        guessedType = 'STROMZAEHLER';
       else if (/(handwerker|rechnung|sanitär|dach|reparatur|schornsteinfeger)/i.test(lowerName))
         guessedType = 'HANDWERKER';
       else if (/(steuer|versicherung|grundsteuer|bescheid)/i.test(lowerName)) guessedType = 'STEUERBELEG';
     }
 
     const guessedWhg = matchWohnungId(file.name, state);
+    const guessedKat = /(oel|öl|tank|peil)/i.test(lowerName)
+      ? 'OELTANK'
+      : /wasser/i.test(lowerName)
+        ? 'WASSER'
+        : 'STROM';
 
     return {
       typ: guessedType,
@@ -705,15 +711,25 @@ export async function analyzeUploadedDocument(
       titel: file.name.replace(/\.[^.]+$/, ''),
       zusammenfassung: `Hochgeladene Datei (${file.name}) – bitte Belegtyp & Objektzuordnung prüfen.`,
       belegdatum: todayIso(),
-      wohnung_id: guessedWhg,
+      wohnung_id: guessedKat === 'OELTANK' ? 'EIGENHEIM' : guessedWhg,
       abzugsfaehig: true,
       ...(guessedType === 'STROMZAEHLER'
-        ? { zaehler_daten: { typ: 'DIGITAL_HT_NT' } }
+        ? {
+            zaehler_daten: {
+              kategorie: guessedKat,
+              typ: guessedKat === 'WASSER' ? 'WASSERZAEHLER' : 'DIGITAL_HT_NT',
+              einheit: guessedKat === 'OELTANK' ? 'L' : guessedKat === 'WASSER' ? 'm³' : 'kWh',
+            },
+          }
         : {}),
     };
   }
 
-  const prompt = `Du bist die Dokumenten- & Foto-KI von ImmoPilot (deutsche Immobilienverwaltung).
+  const oelTank = state.eigenheim_zaehler.find((z) => z.kategorie === 'OELTANK');
+  const oelCap = oelTank?.kapazitaet_liter || 7000;
+  const oelSkalaMax = oelTank?.skala_max_cm || 170;
+
+  const prompt = `Du bist die Dokumenten- & Foto-KI von ImmoPilot (deutsche Immobilienverwaltung & Eigenheim).
 Analysiere das beigefügte Dokument/Foto gründlich.
 Aktueller Datenbestand:
 ${buildCompactContext(state)}${formatActiveKiRegeln(state)}
@@ -721,12 +737,15 @@ ${hintType ? `Hinweis des Nutzers zum vermuteten Typ: ${hintType}` : ''}
 
 WICHTIGE REGELN:
 1. Klassifiziere typ in genau einen Wert: "HV_ABRECHNUNG", "MIETVERTRAG", "HANDWERKER", "STEUERBELEG", "STROMZAEHLER", "KORRESPONDENZ", "SONSTIGES".
-2. Ordne wohnung_id zu: Verwende eine vorhandene wohnung_id aus dem Bestand ODER "HAUS" bei hausweiten Belegen (Wohngebäudeversicherung, Dach, Treppenhaus, WEG-Rundschreiben, Gesamt-Grundsteuer). Wenn unklar, lasse wohnung_id weg und setze needsConfirmation: true.
+   HINWEIS: Verwende typ = "STROMZAEHLER" für ALLE Zähler- & Füllstandsfotos (Stromzähler, Wasserzähler UND Öltank-Füllstandsanzeige)!
+2. Ordne wohnung_id zu: Verwende eine vorhandene wohnung_id aus dem Bestand, "EIGENHEIM" (bei Eigenheim / Öltank / PV) ODER "HAUS" bei hausweiten Belegen (Wohngebäudeversicherung, Dach, Treppenhaus, WEG-Rundschreiben, Gesamt-Grundsteuer). Wenn unklar, lasse wohnung_id weg und setze needsConfirmation: true.
 3. Bei "HV_ABRECHNUNG" (Hausverwaltungs-Wohngeldabrechnung):
    - Extrahiere alle Kostenpositionen in nk_daten.positionen und trenne STRIKT umlagefaehig=true (BetrKV: Heizung, Müll, Reinigung, Versicherung, Allgemeinstrom, Grundsteuer, Hauswart) vs. umlagefaehig=false (Instandhaltungsrücklage, Verwaltergebühr/Hausverwaltung, Bankspesen, Reparaturen).
-   - Wasserverbrauch (z.B. Thermomess): erfasse wasser_m3 und wasser_betrag (KEINE Wasserzählerstände erzwingen).
-4. Bei "STROMZAEHLER":
-   - Extrahiere zaehlernummer, typ ("DIGITAL_HT_NT" für OBIS 1.8.1/1.8.2 oder "DREHSTROM_ANALOG"), stand_ht, stand_nt, stand_gesamt.
+   - Wasserverbrauch (z.B. Thermomess): erfasse wasser_m3 und wasser_betrag.
+4. Bei "STROMZAEHLER" (gilt für Stromzähler, Wasserzähler & Öltank):
+   - Stromzähler: kategorie="STROM", einheit="kWh", typ="DIGITAL_HT_NT" (OBIS 1.8.1/1.8.2) oder "DREHSTROM_ANALOG", zaehlernummer, stand_ht, stand_nt, stand_gesamt.
+   - Wasserzähler (m³): kategorie="WASSER", einheit="m³", typ="WASSERZAEHLER", zaehlernummer, stand_gesamt (schwarze Vorkomma-Ziffern + ggf. rote Nachkommastellen als Dezimalzahl in m³).
+   - Öltank-Anzeige / Füllstandsmesser (mechanische Skala 0 bis ${oelSkalaMax} für ${oelCap} L Öltank): kategorie="OELTANK", einheit="L", wohnung_id="EIGENHEIM", lies den exakten Zeiger-/Skalenwert zwischen 0 und ${oelSkalaMax} in skala_wert ab und berechne stand_gesamt = Math.round((skala_wert / ${oelSkalaMax}) * ${oelCap}) in Litern (oder falls direkt Liter ablesbar sind, gib diese in stand_gesamt an).
 5. Setze needsConfirmation = true, wenn confidence < 0.85 ODER wenn typ, wohnung_id, mieter_id oder kontakt_id nicht eindeutig erkennbar ist.
 
 Antworte EXAKT als JSON:
@@ -739,13 +758,13 @@ Antworte EXAKT als JSON:
   "zusammenfassung": "1-2 prägnante Sätze zum Inhalt",
   "belegdatum": "YYYY-MM-DD",
   "betrag": 0,
-  "wohnung_id": "HAUS oder wohnung_id oder null",
+  "wohnung_id": "HAUS oder EIGENHEIM oder wohnung_id oder null",
   "mieter_id": "mieter_id oder null",
   "kontakt_id": "kontakt_id oder null",
   "kontakt_name_vorschlag": "Optionaler Name des Ausstellers",
   "abzugsfaehig": true,
   "steuer_kategorie": "z.B. Erhaltungsaufwand / Versicherung / Verwaltung",
-  "zaehler_daten": { "zaehlernummer": "", "typ": "DIGITAL_HT_NT", "stand_ht": null, "stand_nt": null, "stand_gesamt": null },
+  "zaehler_daten": { "kategorie": "STROM" | "WASSER" | "OELTANK", "zaehlernummer": "", "typ": "DIGITAL_HT_NT" | "DREHSTROM_ANALOG" | "WASSERZAEHLER", "einheit": "kWh" | "m³" | "L", "stand_ht": null, "stand_nt": null, "stand_gesamt": null, "skala_wert": null },
   "nk_daten": { "jahr": 2025, "wasser_m3": null, "wasser_betrag": null, "positionen": [] }
 }`;
 
