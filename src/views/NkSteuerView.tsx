@@ -1259,7 +1259,9 @@ export function NkSteuerView({ onOpenSettings }: NkSteuerViewProps) {
       {showSteuerModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm"
-          onClick={() => setShowSteuerModal(false)}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowSteuerModal(false);
+          }}
         >
           <form
             onSubmit={handleAddSteuerBeleg}
