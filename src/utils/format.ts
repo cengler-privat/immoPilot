@@ -105,12 +105,37 @@ export function getZeitraumInJahr(mieter: Mieter, jahr: number): { von: string; 
   return { von, bis, tage, anteil: tage / total };
 }
 
+function resolveHistoricNumber(
+  currentValue: number,
+  changes: Array<{ gueltig_ab: string; alt?: number; neu?: number }>,
+  atDateIso: string
+): number {
+  const relevant = changes
+    .filter((c) => c.gueltig_ab && (c.alt !== undefined || c.neu !== undefined))
+    .sort((a, b) => a.gueltig_ab.localeCompare(b.gueltig_ab));
+  if (relevant.length === 0) return currentValue;
+  if (atDateIso < relevant[0].gueltig_ab) {
+    return relevant[0].alt ?? currentValue;
+  }
+  let val = relevant[0].neu ?? currentValue;
+  for (const c of relevant) {
+    if (c.gueltig_ab <= atDateIso && c.neu !== undefined) {
+      val = c.neu;
+    }
+  }
+  return val;
+}
+
 /**
  * Berechnet die geleisteten NK-Vorauszahlungen eines Mieters in einem Jahr
- * inklusive unterjähriger Anpassung (nk_vorauszahlung_alt_monat / nk_vorauszahlung_ab)
+ * inklusive beliebig vieler unterjähriger Anpassungen (aenderungen[] + Legacy-Felder)
  * und zeitanteiliger Monate bei Ein-/Auszug.
  */
 export function calcVorauszahlungenFuerJahr(mieter: Mieter, jahr: number): number {
+  const nkChanges = (mieter.aenderungen || [])
+    .filter((a) => a.nk_alt !== undefined || a.nk_neu !== undefined)
+    .map((a) => ({ gueltig_ab: a.gueltig_ab, alt: a.nk_alt, neu: a.nk_neu }));
+
   let sum = 0;
   for (let m = 1; m <= 12; m++) {
     const mm = String(m).padStart(2, '0');
@@ -126,7 +151,9 @@ export function calcVorauszahlungenFuerJahr(mieter: Mieter, jahr: number): numbe
     const ratio = activeDays / lastDay;
 
     let monthlyRate = mieter.nk_vorauszahlung_monat;
-    if (
+    if (nkChanges.length > 0) {
+      monthlyRate = resolveHistoricNumber(mieter.nk_vorauszahlung_monat, nkChanges, monthStart);
+    } else if (
       mieter.nk_vorauszahlung_ab &&
       mieter.nk_vorauszahlung_alt_monat !== undefined &&
       monthStart < mieter.nk_vorauszahlung_ab
@@ -139,9 +166,14 @@ export function calcVorauszahlungenFuerJahr(mieter: Mieter, jahr: number): numbe
 }
 
 /**
- * Berechnet Mieteinnahmen (Kalt + NK) für ein Steuerjahr (Anlage V).
+ * Berechnet Mieteinnahmen (Kalt + NK) für ein Steuerjahr (Anlage V)
+ * inklusive unterjähriger Kaltmieten-Anpassungen aus aenderungen[].
  */
 export function calcMieteinnahmenFuerJahr(mieter: Mieter, jahr: number): { kalt: number; nk: number; gesamt: number } {
+  const kaltChanges = (mieter.aenderungen || [])
+    .filter((a) => a.kaltmiete_alt !== undefined || a.kaltmiete_neu !== undefined)
+    .map((a) => ({ gueltig_ab: a.gueltig_ab, alt: a.kaltmiete_alt, neu: a.kaltmiete_neu }));
+
   let kalt = 0;
   for (let m = 1; m <= 12; m++) {
     const mm = String(m).padStart(2, '0');
@@ -154,7 +186,8 @@ export function calcMieteinnahmenFuerJahr(mieter: Mieter, jahr: number): { kalt:
     if (effStart > monthEnd || effEnd < monthStart || effStart > effEnd) continue;
 
     const ratio = daysBetweenInclusive(effStart, effEnd) / lastDay;
-    kalt += mieter.kaltmiete_monat * ratio;
+    const monthlyKalt = resolveHistoricNumber(mieter.kaltmiete_monat, kaltChanges, monthStart);
+    kalt += monthlyKalt * ratio;
   }
   const nk = calcVorauszahlungenFuerJahr(mieter, jahr);
   const kaltRounded = Math.round(kalt * 100) / 100;
@@ -162,6 +195,60 @@ export function calcMieteinnahmenFuerJahr(mieter: Mieter, jahr: number): { kalt:
     kalt: kaltRounded,
     nk,
     gesamt: Math.round((kaltRounded + nk) * 100) / 100,
+  };
+}
+
+/**
+ * Ermittelt für die NK-Abrechnung (z.B. Müll nach Personenzahl),
+ * ob sich die Personenzahl im Abrechnungsjahr geändert hat und liefert den zeitanteiligen Durchschnitt.
+ */
+export function getPersonenInfoFuerJahr(
+  mieter: Mieter,
+  jahr: number
+): { hasChange: boolean; avgPersonen: number; summary: string } {
+  const persChanges = (mieter.aenderungen || [])
+    .filter((a) => a.personen_alt !== undefined || a.personen_neu !== undefined)
+    .map((a) => ({ gueltig_ab: a.gueltig_ab, alt: a.personen_alt, neu: a.personen_neu }));
+
+  if (persChanges.length === 0) {
+    return {
+      hasChange: false,
+      avgPersonen: mieter.personen_anzahl,
+      summary: `${mieter.personen_anzahl} Pers.`,
+    };
+  }
+
+  let weightedSum = 0;
+  let totalMonths = 0;
+  const distinct = new Set<number>();
+  for (let m = 1; m <= 12; m++) {
+    const mm = String(m).padStart(2, '0');
+    const monthStart = `${jahr}-${mm}-01`;
+    const lastDay = new Date(Date.UTC(jahr, m, 0)).getUTCDate();
+    const monthEnd = `${jahr}-${mm}-${String(lastDay).padStart(2, '0')}`;
+    const effStart = mieter.einzugsdatum > monthStart ? mieter.einzugsdatum : monthStart;
+    const effEnd = mieter.auszugsdatum && mieter.auszugsdatum < monthEnd ? mieter.auszugsdatum : monthEnd;
+    if (effStart > monthEnd || effEnd < monthStart || effStart > effEnd) continue;
+    const ratio = daysBetweenInclusive(effStart, effEnd) / lastDay;
+    const p = resolveHistoricNumber(mieter.personen_anzahl, persChanges, monthStart);
+    distinct.add(p);
+    weightedSum += p * ratio;
+    totalMonths += ratio;
+  }
+
+  const avg = totalMonths > 0 ? Math.round((weightedSum / totalMonths) * 100) / 100 : mieter.personen_anzahl;
+  const yearChanges = persChanges.filter((c) => c.gueltig_ab.startsWith(`${jahr}-`));
+  const hasChange = distinct.size > 1 || yearChanges.length > 0;
+  const details = yearChanges
+    .map((c) => `ab ${formatDateDe(c.gueltig_ab)}: ${c.alt ?? '?'} → ${c.neu ?? '?'} Pers.`)
+    .join(' · ');
+
+  return {
+    hasChange,
+    avgPersonen: avg,
+    summary: hasChange
+      ? `Personenzahl geändert (${details || 'unterjährig'}) · Ø ${avg.toLocaleString('de-DE')} Pers. (Müll-Verteilung prüfen)`
+      : `${avg} Pers.`,
   };
 }
 

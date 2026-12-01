@@ -177,7 +177,24 @@ export function mergeImmoStates(
       (x) => x.eigentuemer_id
     ),
     wohnungen: mergeCollectionById(base?.wohnungen, local.wohnungen, remote.wohnungen, (x) => x.wohnung_id),
-    mieter: mergeCollectionById(base?.mieter, local.mieter, remote.mieter, (x) => x.mieter_id),
+    mieter: mergeCollectionById(
+      base?.mieter,
+      local.mieter,
+      remote.mieter,
+      (x) => x.mieter_id,
+      (l, r) => ({
+        ...l,
+        aenderungen:
+          l.aenderungen || r.aenderungen
+            ? mergeCollectionById(
+                undefined,
+                l.aenderungen || [],
+                r.aenderungen || [],
+                (a) => a.id
+              )
+            : undefined,
+      })
+    ),
     kontakte: mergeCollectionById(base?.kontakte, local.kontakte, remote.kontakte, (x) => x.kontakt_id),
     aktivitaeten: mergeCollectionById(
       base?.aktivitaeten,

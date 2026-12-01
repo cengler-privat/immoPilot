@@ -324,6 +324,7 @@ export function AkteModal({ wohnungId, onClose }: AkteModalProps) {
                 <div className="space-y-2">
                   {acts.map((a) => {
                     const k = data.kontakte.find((x) => x.kontakt_id === a.kontakt_id);
+                    const m = data.mieter.find((x) => x.mieter_id === a.mieter_id);
                     return (
                       <div
                         key={a.aktivitaet_id}
@@ -331,9 +332,14 @@ export function AkteModal({ wohnungId, onClose }: AkteModalProps) {
                       >
                         <div className="min-w-0">
                           <div className="text-xs font-medium text-white">{a.betreff}</div>
-                          <div className="mt-0.5 text-[11px] text-slate-400">
-                            {formatDateDe(a.datum)}
-                            {k ? ` · ${k.name}` : ''}
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+                            <span>{formatDateDe(a.datum)}</span>
+                            {m && (
+                              <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+                                👤 {m.name}
+                              </span>
+                            )}
+                            {k && <span>· {k.name}</span>}
                           </div>
                           {a.notiz && <p className="mt-1 text-[11px] text-slate-500">{a.notiz}</p>}
                         </div>

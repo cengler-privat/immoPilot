@@ -33,6 +33,7 @@ import {
   formatEur,
   generateId,
   getEigentuemerLabel,
+  getPersonenInfoFuerJahr,
   getWohnungLabel,
   getZeitraumInJahr,
   todayIso,
@@ -606,6 +607,17 @@ export function NkSteuerView({ onOpenSettings }: NkSteuerViewProps) {
               Extrahiere Positionen &amp; Wasserverbrauch…
             </div>
           )}
+
+          {selectedMieter && (() => {
+            const pInfo = getPersonenInfoFuerJahr(selectedMieter, nkJahr);
+            if (!pInfo.hasChange) return null;
+            return (
+              <div className="flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
+                <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />
+                <span>{pInfo.summary}</span>
+              </div>
+            );
+          })()}
 
           {draft && nkCalc && selectedWhg && selectedMieter ? (
             <>

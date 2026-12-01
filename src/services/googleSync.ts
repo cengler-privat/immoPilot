@@ -131,7 +131,10 @@ function serializeStateForSheets(state: ImmoDataState): Record<string, unknown[]
   return {
     Eigentuemer: state.eigentuemer ?? DEFAULT_EIGENTUEMER,
     Wohnungen: state.wohnungen.map(({ titelbild_blob_id: _omit, ...rest }) => rest),
-    Mieter: state.mieter,
+    Mieter: state.mieter.map(({ aenderungen, ...rest }) => ({
+      ...rest,
+      aenderungen_json: JSON.stringify(aenderungen ?? []),
+    })),
     Kontakte: state.kontakte,
     Aktivitaeten: state.aktivitaeten,
     Dokumente: state.dokumente.map(({ local_blob_id: _omit, ...rest }) => rest),
@@ -212,6 +215,7 @@ function deserializeSheetsToState(raw: Record<string, Array<Record<string, unkno
     nk_vorauszahlung_monat: toNum(r.nk_vorauszahlung_monat),
     nk_vorauszahlung_alt_monat: toOptNum(r.nk_vorauszahlung_alt_monat),
     nk_vorauszahlung_ab: r.nk_vorauszahlung_ab ? String(r.nk_vorauszahlung_ab) : undefined,
+    aenderungen: safeJsonParse(r.aenderungen_json, []),
   }));
 
   const kontakte: Kontakt[] = (raw.Kontakte ?? []).map((r) => ({
@@ -228,6 +232,7 @@ function deserializeSheetsToState(raw: Record<string, Array<Record<string, unkno
     aktivitaet_id: String(r.aktivitaet_id ?? ''),
     datum: String(r.datum ?? ''),
     kontakt_id: r.kontakt_id ? String(r.kontakt_id) : undefined,
+    mieter_id: r.mieter_id ? String(r.mieter_id) : undefined,
     wohnung_id: String(r.wohnung_id || 'HAUS'),
     betreff: String(r.betreff ?? ''),
     status: String(r.status) === 'ERLEDIGT' ? 'ERLEDIGT' : 'OFFEN',

@@ -66,6 +66,7 @@ const SCHEMA = {
     'nk_vorauszahlung_monat',
     'nk_vorauszahlung_alt_monat',
     'nk_vorauszahlung_ab',
+    'aenderungen_json',
   ],
   Kontakte: [
     'kontakt_id',
@@ -80,6 +81,7 @@ const SCHEMA = {
     'aktivitaet_id',
     'datum',
     'kontakt_id',
+    'mieter_id',
     'wohnung_id',
     'betreff',
     'status',

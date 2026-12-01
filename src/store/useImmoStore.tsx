@@ -19,6 +19,7 @@ import type {
   KiRegel,
   Kontakt,
   Mieter,
+  MieterAenderung,
   NkAbrechnung,
   OelBetankung,
   ProtokollQuelle,
@@ -174,8 +175,13 @@ interface ImmoContextValue {
     contractFile?: UploadedSourceFile | null,
     quelle?: ProtokollQuelle
   ) => Promise<Mieter>;
-  updateMieter: (mieterId: string, patch: Partial<Mieter>) => void;
+  updateMieter: (
+    mieterId: string,
+    patch: Partial<Mieter>,
+    changeMeta?: { gueltig_ab?: string; notiz?: string; createVorgang?: boolean }
+  ) => void;
   deleteMieter: (mieterId: string) => void;
+  deleteMieterAenderung: (mieterId: string, aenderungId: string) => void;
   updateMieterNkVorauszahlung: (
     mieterId: string,
     neuerBetrag: number,
@@ -2406,21 +2412,158 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
   );
 
   const updateMieter = useCallback(
-    (mieterId: string, patch: Partial<Mieter>) => {
+    (
+      mieterId: string,
+      patch: Partial<Mieter>,
+      changeMeta?: { gueltig_ab?: string; notiz?: string; createVorgang?: boolean }
+    ) => {
+      const existing = dataRef.current.mieter.find((m) => m.mieter_id === mieterId);
+      if (!existing) return;
+
+      const gueltigAb = changeMeta?.gueltig_ab?.trim() || todayIso();
+      const notiz = changeMeta?.notiz?.trim() || undefined;
+      const nowIso = new Date().toISOString();
+      const newEntries: MieterAenderung[] = [];
+      const summaryParts: string[] = [];
+
+      const kaltChanged =
+        patch.kaltmiete_monat !== undefined && patch.kaltmiete_monat !== existing.kaltmiete_monat;
+      const nkChanged =
+        patch.nk_vorauszahlung_monat !== undefined &&
+        patch.nk_vorauszahlung_monat !== existing.nk_vorauszahlung_monat;
+      if (kaltChanged || nkChanged) {
+        newEntries.push({
+          id: generateId('MAE'),
+          gueltig_ab: gueltigAb,
+          typ: 'MIETE',
+          ...(kaltChanged
+            ? { kaltmiete_alt: existing.kaltmiete_monat, kaltmiete_neu: patch.kaltmiete_monat }
+            : {}),
+          ...(nkChanged
+            ? { nk_alt: existing.nk_vorauszahlung_monat, nk_neu: patch.nk_vorauszahlung_monat }
+            : {}),
+          notiz,
+          erstellt_am: nowIso,
+        });
+        if (kaltChanged) {
+          summaryParts.push(`Kaltmiete ${existing.kaltmiete_monat} → ${patch.kaltmiete_monat} €`);
+        }
+        if (nkChanged) {
+          summaryParts.push(`NK ${existing.nk_vorauszahlung_monat} → ${patch.nk_vorauszahlung_monat} €`);
+        }
+      }
+
+      const persChanged =
+        patch.personen_anzahl !== undefined && patch.personen_anzahl !== existing.personen_anzahl;
+      if (persChanged) {
+        newEntries.push({
+          id: generateId('MAE'),
+          gueltig_ab: gueltigAb,
+          typ: 'PERSONEN',
+          personen_alt: existing.personen_anzahl,
+          personen_neu: patch.personen_anzahl,
+          notiz,
+          erstellt_am: nowIso,
+        });
+        summaryParts.push(`Personen ${existing.personen_anzahl} → ${patch.personen_anzahl}`);
+      }
+
+      const telChanged = patch.telefon !== undefined && patch.telefon.trim() !== (existing.telefon || '').trim();
+      const mailChanged = patch.email !== undefined && patch.email.trim() !== (existing.email || '').trim();
+      if (telChanged || mailChanged) {
+        const altStr = [existing.telefon, existing.email].filter(Boolean).join(' · ') || '–';
+        const neuStr = [
+          patch.telefon !== undefined ? patch.telefon.trim() : existing.telefon,
+          patch.email !== undefined ? patch.email.trim() : existing.email,
+        ]
+          .filter(Boolean)
+          .join(' · ') || '–';
+        newEntries.push({
+          id: generateId('MAE'),
+          gueltig_ab: gueltigAb,
+          typ: 'KONTAKT',
+          kontakt_alt: altStr,
+          kontakt_neu: neuStr,
+          notiz,
+          erstellt_am: nowIso,
+        });
+        summaryParts.push('Kontaktdaten geändert');
+      }
+
+      const mergedAenderungen =
+        newEntries.length > 0
+          ? [...newEntries, ...(existing.aenderungen || [])]
+          : existing.aenderungen;
+
+      const nkLegacyPatch = nkChanged
+        ? {
+            nk_vorauszahlung_alt_monat: existing.nk_vorauszahlung_monat,
+            nk_vorauszahlung_ab: gueltigAb,
+          }
+        : {};
+
+      const linkedVorgang: Aktivitaet | null =
+        changeMeta?.createVorgang && summaryParts.length > 0
+          ? {
+              aktivitaet_id: generateId('AKT'),
+              datum: gueltigAb,
+              wohnung_id: patch.wohnung_id || existing.wohnung_id,
+              mieter_id: existing.mieter_id,
+              betreff: `${notiz || 'Mieter-Änderung'} (${patch.name || existing.name}): ${summaryParts.join(', ')}`,
+              status: 'OFFEN',
+              notiz: `Gültig ab ${gueltigAb}`,
+            }
+          : null;
+
+      commitMutation(
+        {
+          quelle: 'MANUELL',
+          aktion: 'MIETER_AKTUALISIERT',
+          zusammenfassung:
+            summaryParts.length > 0
+              ? `Mieter ${patch.name || existing.name} (ab ${gueltigAb}): ${summaryParts.join(', ')}`
+              : `Mieter ${patch.name || existing.name} aktualisiert`,
+        },
+        (prev) => ({
+          ...prev,
+          mieter: prev.mieter.map((m) =>
+            m.mieter_id === mieterId
+              ? { ...m, ...patch, ...nkLegacyPatch, aenderungen: mergedAenderungen }
+              : m
+          ),
+          aktivitaeten: linkedVorgang ? [linkedVorgang, ...prev.aktivitaeten] : prev.aktivitaeten,
+        })
+      );
+      showToast(
+        newEntries.length > 0
+          ? `Mieter gespeichert (${newEntries.length} Änderung${newEntries.length > 1 ? 'en' : ''} protokolliert)`
+          : `Mieter ${patch.name || existing.name} gespeichert`,
+        'emerald'
+      );
+    },
+    [commitMutation, showToast]
+  );
+
+  const deleteMieterAenderung = useCallback(
+    (mieterId: string, aenderungId: string) => {
       const existing = dataRef.current.mieter.find((m) => m.mieter_id === mieterId);
       if (!existing) return;
       commitMutation(
         {
           quelle: 'MANUELL',
-          aktion: 'MIETER_AKTUALISIERT',
-          zusammenfassung: `Mieter ${patch.name || existing.name} aktualisiert`,
+          aktion: 'MIETER_AENDERUNG_GELOESCHT',
+          zusammenfassung: `Historien-Eintrag bei Mieter ${existing.name} gelöscht`,
         },
         (prev) => ({
           ...prev,
-          mieter: prev.mieter.map((m) => (m.mieter_id === mieterId ? { ...m, ...patch } : m)),
+          mieter: prev.mieter.map((m) =>
+            m.mieter_id === mieterId
+              ? { ...m, aenderungen: (m.aenderungen || []).filter((a) => a.id !== aenderungId) }
+              : m
+          ),
         })
       );
-      showToast(`Mieter ${patch.name || existing.name} gespeichert`, 'emerald');
+      showToast('Historien-Eintrag gelöscht', 'gold');
     },
     [commitMutation, showToast]
   );
@@ -2934,6 +3077,7 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
         addMieter,
         updateMieter,
         deleteMieter,
+        deleteMieterAenderung,
         updateMieterNkVorauszahlung,
         addKontakt,
         updateKontakt,

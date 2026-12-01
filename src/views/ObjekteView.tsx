@@ -48,6 +48,7 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
     addMieter,
     updateMieter,
     deleteMieter,
+    deleteMieterAenderung,
     addKontakt,
     updateKontakt,
     deleteKontakt,
@@ -61,6 +62,8 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
   const [akteTarget, setAkteTarget] = useState<string | null>(null);
   const [vorlagenTarget, setVorlagenTarget] = useState<Wohnung | null>(null);
   const [showHistoryMap, setShowHistoryMap] = useState<Record<string, boolean>>({});
+  const [showMieterChangesMap, setShowMieterChangesMap] = useState<Record<string, boolean>>({});
+  const [kontaktFilter, setKontaktFilter] = useState<'ALLE' | 'KONTAKTE' | 'MIETER'>('ALLE');
 
   // Modals (doppelt nutzbar für Neu + Bearbeiten)
   const [showEigModal, setShowEigModal] = useState(false);
@@ -108,6 +111,9 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
   const [mKalt, setMKalt] = useState('700');
   const [mNk, setMNk] = useState('190');
   const [mContractFile, setMContractFile] = useState<UploadedSourceFile | null>(null);
+  const [mGueltigAb, setMGueltigAb] = useState(todayIso());
+  const [mChangeNotiz, setMChangeNotiz] = useState('');
+  const [mCreateVorgang, setMCreateVorgang] = useState(false);
 
   // + Kontakt State
   const [kName, setKName] = useState('');
@@ -122,6 +128,7 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
   const [aDatum, setADatum] = useState(todayIso());
   const [aWhgId, setAWhgId] = useState('HAUS');
   const [aKontaktId, setAKontaktId] = useState('');
+  const [aMieterId, setAMieterId] = useState('');
   const [aNotiz, setANotiz] = useState('');
 
   const hausDocsCount = data.dokumente.filter((d) => d.wohnung_id === 'HAUS').length;
@@ -195,6 +202,9 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
     setMAuszug(m.auszugsdatum || '');
     setMKalt(String(m.kaltmiete_monat));
     setMNk(String(m.nk_vorauszahlung_monat));
+    setMGueltigAb(todayIso());
+    setMChangeNotiz('');
+    setMCreateVorgang(false);
     setMContractFile(null);
     setShowMieterModal(true);
   };
@@ -216,6 +226,7 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
     setADatum(a.datum);
     setAWhgId(a.wohnung_id);
     setAKontaktId(a.kontakt_id || '');
+    setAMieterId(a.mieter_id || '');
     setANotiz(a.notiz || '');
     setShowAktModal(true);
   };
@@ -265,7 +276,11 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
       nk_vorauszahlung_monat: Number(mNk.replace(',', '.')) || 0,
     };
     if (editMieterId) {
-      updateMieter(editMieterId, payload);
+      updateMieter(editMieterId, payload, {
+        gueltig_ab: mGueltigAb,
+        notiz: mChangeNotiz,
+        createVorgang: mCreateVorgang,
+      });
     } else {
       await addMieter(payload, mContractFile);
     }
@@ -309,6 +324,7 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
       datum: aDatum,
       wohnung_id: aWhgId,
       kontakt_id: aKontaktId || undefined,
+      mieter_id: aMieterId || undefined,
       betreff: aBetreff.trim(),
       notiz: aNotiz.trim() || undefined,
     };
@@ -320,6 +336,7 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
     setShowAktModal(false);
     setEditAktId(null);
     setABetreff('');
+    setAMieterId('');
     setANotiz('');
   };
 
@@ -688,6 +705,89 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
                                     )}
                                   </div>
                                 )}
+                                {/* Ausklappbare Änderungs-Historie am Mieter */}
+                                {(m.aenderungen || []).length > 0 && (
+                                  <div className="mt-2 border-t border-[#262E42]/70 pt-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setShowMieterChangesMap((prev) => ({
+                                          ...prev,
+                                          [m.mieter_id]: !prev[m.mieter_id],
+                                        }))
+                                      }
+                                      className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-400 hover:text-[#FACC15]"
+                                    >
+                                      <History className="h-3 w-3" />
+                                      {showMieterChangesMap[m.mieter_id]
+                                        ? 'Änderungs-Historie ausblenden'
+                                        : `Historie (${(m.aenderungen || []).length})`}
+                                    </button>
+                                    {showMieterChangesMap[m.mieter_id] && (
+                                      <div className="mt-1.5 space-y-1">
+                                        {[...(m.aenderungen || [])]
+                                          .sort((a, b) => b.gueltig_ab.localeCompare(a.gueltig_ab))
+                                          .map((chg) => (
+                                            <div
+                                              key={chg.id}
+                                              className="flex items-start justify-between gap-2 rounded-lg border border-[#262E42]/60 bg-[#141925] px-2 py-1.5 text-[10px]"
+                                            >
+                                              <div className="min-w-0">
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                  <span className="tabular-nums font-semibold text-[#FACC15]">
+                                                    ab {formatDateDe(chg.gueltig_ab)}
+                                                  </span>
+                                                  <span className="rounded bg-[#0E121B] px-1 py-0.5 text-[9px] text-slate-400">
+                                                    {chg.typ}
+                                                  </span>
+                                                </div>
+                                                <div className="mt-0.5 text-slate-200">
+                                                  {chg.kaltmiete_neu !== undefined && (
+                                                    <span>
+                                                      Kalt: {formatEur(chg.kaltmiete_alt)} →{' '}
+                                                      <strong>{formatEur(chg.kaltmiete_neu)}</strong>{' '}
+                                                    </span>
+                                                  )}
+                                                  {chg.nk_neu !== undefined && (
+                                                    <span>
+                                                      NK: {formatEur(chg.nk_alt)} →{' '}
+                                                      <strong>{formatEur(chg.nk_neu)}</strong>{' '}
+                                                    </span>
+                                                  )}
+                                                  {chg.personen_neu !== undefined && (
+                                                    <span>
+                                                      Personen: {chg.personen_alt} →{' '}
+                                                      <strong>{chg.personen_neu}</strong>{' '}
+                                                    </span>
+                                                  )}
+                                                  {chg.kontakt_neu && (
+                                                    <span>
+                                                      Kontakt: {chg.kontakt_alt} → {chg.kontakt_neu}
+                                                    </span>
+                                                  )}
+                                                </div>
+                                                {chg.notiz && (
+                                                  <div className="text-slate-500">{chg.notiz}</div>
+                                                )}
+                                              </div>
+                                              <button
+                                                type="button"
+                                                title="Eintrag löschen"
+                                                onClick={() => {
+                                                  if (window.confirm('Historien-Eintrag löschen?')) {
+                                                    deleteMieterAenderung(m.mieter_id, chg.id);
+                                                  }
+                                                }}
+                                                className="shrink-0 rounded p-0.5 text-slate-500 hover:text-red-400"
+                                              >
+                                                <Trash2 className="h-3 w-3" />
+                                              </button>
+                                            </div>
+                                          ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
                               </div>
                             ))
                           )}
@@ -838,71 +938,145 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
       ) : (
         /* Kontakte & Aktivitäten */
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {/* Kontakte */}
+          {/* Kontakte + Aktive Mieter */}
           <section className="space-y-2.5 rounded-2xl border border-[#262E42] bg-[#141925] p-4">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Kontakte ({data.kontakte.length})
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                Kontakte &amp; Mieter ({data.kontakte.length + data.mieter.filter((m) => isMieterAktiv(m)).length})
+              </h3>
+              <div className="inline-flex rounded-lg border border-[#262E42] bg-[#0E121B] p-0.5 text-[10px]">
+                {(
+                  [
+                    { id: 'ALLE', label: 'Alle' },
+                    { id: 'KONTAKTE', label: `Kontakte (${data.kontakte.length})` },
+                    { id: 'MIETER', label: `Mieter (${data.mieter.filter((m) => isMieterAktiv(m)).length})` },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setKontaktFilter(f.id)}
+                    className={`rounded-md px-2 py-0.5 font-medium transition ${
+                      kontaktFilter === f.id
+                        ? 'bg-[#EAB308] text-[#090B10]'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <div className="space-y-2">
-              {data.kontakte.map((k) => (
-                <div
-                  key={k.kontakt_id}
-                  className="rounded-xl border border-[#262E42] bg-[#0E121B] p-3"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-semibold text-white">{k.name}</div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
-                        <span className="rounded bg-[#EAB308]/15 px-1.5 py-0.5 font-medium text-[#FACC15]">
-                          {k.kategorie}
-                        </span>
-                        <span>{getWohnungLabel(k.wohnung_id, data.wohnungen)}</span>
-                        {k.kunden_nr && <span className="tabular-nums">· Kd-Nr: {k.kunden_nr}</span>}
+              {kontaktFilter !== 'MIETER' &&
+                data.kontakte.map((k) => (
+                  <div
+                    key={k.kontakt_id}
+                    className="rounded-xl border border-[#262E42] bg-[#0E121B] p-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-semibold text-white">{k.name}</div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
+                          <span className="rounded bg-[#EAB308]/15 px-1.5 py-0.5 font-medium text-[#FACC15]">
+                            {k.kategorie}
+                          </span>
+                          <span>{getWohnungLabel(k.wohnung_id, data.wohnungen)}</span>
+                          {k.kunden_nr && <span className="tabular-nums">· Kd-Nr: {k.kunden_nr}</span>}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => openEditKontakt(k)}
+                          title="Kontakt bearbeiten"
+                          className="rounded-lg p-1 text-slate-400 hover:bg-[#262E42] hover:text-[#FACC15]"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (window.confirm(`Kontakt „${k.name}“ wirklich löschen?`)) {
+                              deleteKontakt(k.kontakt_id);
+                            }
+                          }}
+                          title="Kontakt löschen"
+                          className="rounded-lg p-1 text-slate-400 hover:bg-red-500/15 hover:text-red-400"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1">
+                    <div className="mt-2 flex flex-wrap gap-3">
+                      {k.telefon && (
+                        <a
+                          href={`tel:${k.telefon}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1 text-[11px] text-slate-200 hover:border-[#EAB308]/50 hover:text-[#FACC15]"
+                        >
+                          <Phone className="h-3 w-3 text-[#EAB308]" /> {k.telefon}
+                        </a>
+                      )}
+                      {k.email && (
+                        <a
+                          href={`mailto:${k.email}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1 text-[11px] text-slate-200 hover:border-[#EAB308]/50 hover:text-[#FACC15]"
+                        >
+                          <Mail className="h-3 w-3 text-[#EAB308]" /> {k.email}
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                ))}
+
+              {kontaktFilter !== 'KONTAKTE' &&
+                data.mieter.filter((m) => isMieterAktiv(m)).map((m) => (
+                  <div
+                    key={m.mieter_id}
+                    className="rounded-xl border border-[#262E42] bg-[#0E121B] p-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-semibold text-white">{m.name}</div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
+                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-medium text-emerald-300">
+                            MIETER
+                          </span>
+                          <span>{getWohnungLabel(m.wohnung_id, data.wohnungen)}</span>
+                          <span>· {m.personen_anzahl} Pers.</span>
+                        </div>
+                      </div>
                       <button
                         type="button"
-                        onClick={() => openEditKontakt(k)}
-                        title="Kontakt bearbeiten"
+                        onClick={() => openEditMieter(m)}
+                        title="Mieter bearbeiten"
                         className="rounded-lg p-1 text-slate-400 hover:bg-[#262E42] hover:text-[#FACC15]"
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (window.confirm(`Kontakt „${k.name}“ wirklich löschen?`)) {
-                            deleteKontakt(k.kontakt_id);
-                          }
-                        }}
-                        title="Kontakt löschen"
-                        className="rounded-lg p-1 text-slate-400 hover:bg-red-500/15 hover:text-red-400"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
                     </div>
-                  </div>
-                  <div className="mt-2 flex flex-wrap gap-3">
-                    {k.telefon && (
-                      <a
-                        href={`tel:${k.telefon}`}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1 text-[11px] text-slate-200 hover:border-[#EAB308]/50 hover:text-[#FACC15]"
-                      >
-                        <Phone className="h-3 w-3 text-[#EAB308]" /> {k.telefon}
-                      </a>
+                    {(m.telefon || m.email) && (
+                      <div className="mt-2 flex flex-wrap gap-3">
+                        {m.telefon && (
+                          <a
+                            href={`tel:${m.telefon}`}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1 text-[11px] text-slate-200 hover:border-[#EAB308]/50 hover:text-[#FACC15]"
+                          >
+                            <Phone className="h-3 w-3 text-emerald-400" /> {m.telefon}
+                          </a>
+                        )}
+                        {m.email && (
+                          <a
+                            href={`mailto:${m.email}`}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1 text-[11px] text-slate-200 hover:border-[#EAB308]/50 hover:text-[#FACC15]"
+                          >
+                            <Mail className="h-3 w-3 text-emerald-400" /> {m.email}
+                          </a>
+                        )}
+                      </div>
                     )}
-                    {k.email && (
-                      <a
-                        href={`mailto:${k.email}`}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1 text-[11px] text-slate-200 hover:border-[#EAB308]/50 hover:text-[#FACC15]"
-                      >
-                        <Mail className="h-3 w-3 text-[#EAB308]" /> {k.email}
-                      </a>
-                    )}
                   </div>
-                </div>
-              ))}
+                ))}
             </div>
           </section>
 
@@ -914,6 +1088,7 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
             <div className="space-y-2">
               {data.aktivitaeten.map((a) => {
                 const k = data.kontakte.find((x) => x.kontakt_id === a.kontakt_id);
+                const m = data.mieter.find((x) => x.mieter_id === a.mieter_id);
                 return (
                   <div
                     key={a.aktivitaet_id}
@@ -926,6 +1101,11 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
                         <span className="rounded bg-[#141925] px-1.5 py-0.5 text-slate-300">
                           {getWohnungLabel(a.wohnung_id, data.wohnungen)}
                         </span>
+                        {m && (
+                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-medium text-emerald-300">
+                            👤 {m.name}
+                          </span>
+                        )}
                         {k && <span>· {k.name}</span>}
                       </div>
                       {a.notiz && <p className="mt-1 text-[11px] text-slate-500">{a.notiz}</p>}
@@ -1259,7 +1439,9 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
             className="max-h-[90vh] w-full max-w-lg space-y-3 overflow-y-auto rounded-2xl border border-[#262E42] bg-[#141925] p-4 text-xs"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-white">Neuen Mieter anlegen</h3>
+              <h3 className="text-sm font-semibold text-white">
+                {editMieterId ? 'Mieter bearbeiten / Änderung erfassen' : 'Neuen Mieter anlegen'}
+              </h3>
               <button type="button" onClick={() => setShowMieterModal(false)} className="text-slate-400">
                 <X className="h-4 w-4" />
               </button>
@@ -1343,25 +1525,77 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
                   className="w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 text-white"
                 />
               </div>
+              {editMieterId && (
+                <div className="col-span-2">
+                  <label className="mb-1 block text-[11px] text-slate-400">
+                    Auszugsdatum (optional · nur bei Auszug)
+                  </label>
+                  <input
+                    type="date"
+                    value={mAuszug}
+                    onChange={(e) => setMAuszug(e.target.value)}
+                    className="w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 text-white"
+                  />
+                </div>
+              )}
             </div>
 
-            <div className="flex items-center justify-between rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2">
-              <span className="truncate text-[11px] text-slate-300">
-                {mContractFile
-                  ? `Mietvertrag: ${mContractFile.name}`
-                  : 'Optional: Mietvertrag direkt anhängen'}
-              </span>
-              <UploadPlusMenu
-                buttonLabel="Anhängen"
-                onFileSelected={(f) => setMContractFile(f)}
-                onOpenSettings={onOpenSettings}
-              />
-            </div>
+            {editMieterId ? (
+              <div className="space-y-2 rounded-xl border border-[#EAB308]/35 bg-[#0E121B] p-3">
+                <div className="text-[11px] font-semibold text-[#FACC15]">
+                  Änderungs-Historie (automatisch bei Änderung von Miete, NK, Personen oder Kontakt)
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[10px] text-slate-400">Gültig ab</label>
+                    <input
+                      type="date"
+                      value={mGueltigAb}
+                      onChange={(e) => setMGueltigAb(e.target.value)}
+                      className="w-full rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] text-slate-400">Grund / Notiz (optional)</label>
+                    <input
+                      value={mChangeNotiz}
+                      onChange={(e) => setMChangeNotiz(e.target.value)}
+                      placeholder="z.B. Mieterhöhung / Geburt Kind"
+                      className="w-full rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-white"
+                    />
+                  </div>
+                </div>
+                <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={mCreateVorgang}
+                    onChange={(e) => setMCreateVorgang(e.target.checked)}
+                    className="accent-[#EAB308]"
+                  />
+                  Zusätzlich als Vorgang am Mieter anlegen (z. B. Mieterhöhung)
+                </label>
+              </div>
+            ) : (
+              <>
+                <div className="flex items-center justify-between rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2">
+                  <span className="truncate text-[11px] text-slate-300">
+                    {mContractFile
+                      ? `Mietvertrag: ${mContractFile.name}`
+                      : 'Optional: Mietvertrag direkt anhängen'}
+                  </span>
+                  <UploadPlusMenu
+                    buttonLabel="Anhängen"
+                    onFileSelected={(f) => setMContractFile(f)}
+                    onOpenSettings={onOpenSettings}
+                  />
+                </div>
 
-            <p className="text-[11px] text-slate-500">
-              Hinweis: Ein bisher aktiver Mieter in derselben Wohnung wird automatisch als historischer
-              Vormieter erhalten.
-            </p>
+                <p className="text-[11px] text-slate-500">
+                  Hinweis: Ein bisher aktiver Mieter in derselben Wohnung wird automatisch als historischer
+                  Vormieter erhalten.
+                </p>
+              </>
+            )}
 
             <div className="flex justify-end gap-2 pt-1">
               <button
@@ -1492,7 +1726,9 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
             className="w-full max-w-md space-y-3 rounded-2xl border border-[#262E42] bg-[#141925] p-4 text-xs"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-white">Neue Aktivität / Vorgang</h3>
+              <h3 className="text-sm font-semibold text-white">
+                {editAktId ? 'Aktivität / Vorgang bearbeiten' : 'Neue Aktivität / Vorgang'}
+              </h3>
               <button type="button" onClick={() => setShowAktModal(false)} className="text-slate-400">
                 <X className="h-4 w-4" />
               </button>
@@ -1504,7 +1740,7 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
                   required
                   value={aBetreff}
                   onChange={(e) => setABetreff(e.target.value)}
-                  placeholder="z.B. Telefonat HV Schaeffner wegen Dachrinne"
+                  placeholder="z.B. Mieterhöhung / Telefonat HV Schaeffner"
                   className="w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 text-white"
                 />
               </div>
@@ -1522,32 +1758,55 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
                   <label className="mb-1 block text-[11px] text-slate-400">Objekt</label>
                   <select
                     value={aWhgId}
-                    onChange={(e) => setAWhgId(e.target.value)}
+                    onChange={(e) => {
+                      setAWhgId(e.target.value);
+                      setAMieterId('');
+                    }}
                     className="w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 text-white"
                   >
                     <option value="HAUS">Gesamthaus (HAUS)</option>
+                    <option value="EIGENHEIM">Eigenheim (Privat)</option>
                     {data.wohnungen.map((w) => (
                       <option key={w.wohnung_id} value={w.wohnung_id}>
-                        Whg {w.wohnungs_nr}
+                        Whg {w.wohnungs_nr} · {w.lage}
                       </option>
                     ))}
                   </select>
                 </div>
               </div>
-              <div>
-                <label className="mb-1 block text-[11px] text-slate-400">Kontakt (optional)</label>
-                <select
-                  value={aKontaktId}
-                  onChange={(e) => setAKontaktId(e.target.value)}
-                  className="w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 text-white"
-                >
-                  <option value="">– Kein Kontakt –</option>
-                  {data.kontakte.map((k) => (
-                    <option key={k.kontakt_id} value={k.kontakt_id}>
-                      {k.name}
-                    </option>
-                  ))}
-                </select>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-400">Mieter (optional)</label>
+                  <select
+                    value={aMieterId}
+                    onChange={(e) => setAMieterId(e.target.value)}
+                    className="w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 text-white"
+                  >
+                    <option value="">– Kein Mieter –</option>
+                    {data.mieter
+                      .filter((m) => aWhgId === 'HAUS' || aWhgId === 'EIGENHEIM' || m.wohnung_id === aWhgId)
+                      .map((m) => (
+                        <option key={m.mieter_id} value={m.mieter_id}>
+                          {m.name} {m.auszugsdatum ? '(historisch)' : ''}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-400">Kontakt (optional)</label>
+                  <select
+                    value={aKontaktId}
+                    onChange={(e) => setAKontaktId(e.target.value)}
+                    className="w-full rounded-xl border border-[#262E42] bg-[#0E121B] px-3 py-2 text-white"
+                  >
+                    <option value="">– Kein Kontakt –</option>
+                    {data.kontakte.map((k) => (
+                      <option key={k.kontakt_id} value={k.kontakt_id}>
+                        {k.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
               <div>
                 <label className="mb-1 block text-[11px] text-slate-400">Notiz (optional)</label>

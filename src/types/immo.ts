@@ -35,6 +35,24 @@ export interface Wohnung {
   icon_badge?: string; // z.B. '🏢', '🏡', '🌴'
 }
 
+export type MieterAenderungTyp = 'MIETE' | 'PERSONEN' | 'KONTAKT' | 'SONSTIGES';
+
+export interface MieterAenderung {
+  id: string;
+  gueltig_ab: string; // YYYY-MM-DD
+  typ: MieterAenderungTyp;
+  kaltmiete_alt?: number;
+  kaltmiete_neu?: number;
+  nk_alt?: number;
+  nk_neu?: number;
+  personen_alt?: number;
+  personen_neu?: number;
+  kontakt_alt?: string;
+  kontakt_neu?: string;
+  notiz?: string;
+  erstellt_am: string; // ISO
+}
+
 export interface Mieter {
   mieter_id: string;
   wohnung_id: string;
@@ -48,6 +66,7 @@ export interface Mieter {
   nk_vorauszahlung_monat: number;
   nk_vorauszahlung_alt_monat?: number;
   nk_vorauszahlung_ab?: string; // YYYY-MM-DD
+  aenderungen?: MieterAenderung[];
 }
 
 export type KontaktKategorie =
@@ -73,6 +92,7 @@ export interface Aktivitaet {
   aktivitaet_id: string;
   datum: string; // YYYY-MM-DD
   kontakt_id?: string;
+  mieter_id?: string;
   wohnung_id: ObjektZuordnung;
   betreff: string;
   status: AktivitaetStatus;
