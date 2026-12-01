@@ -325,13 +325,6 @@ export function KiHubView({ onOpenSettings, onNavigate }: KiHubViewProps) {
                 <Bug className="h-3 w-3" /> Log
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setFristenOpen(true)}
-              className="text-[11px] text-slate-500 hover:text-[#FACC15]"
-            >
-              Fristen
-            </button>
             <span className="hidden rounded border border-[#262E42] bg-[#0E121B] px-1.5 py-0.5 text-[10px] text-slate-400 md:inline">
               ⌘K · Drag &amp; Drop
             </span>

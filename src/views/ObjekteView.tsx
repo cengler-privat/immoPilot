@@ -549,9 +549,6 @@ export function ObjekteView({ onOpenSettings }: ObjekteViewProps) {
                                 </span>
                               )}
                             </div>
-                            <div className="mt-0.5 text-xs text-slate-400">
-                              {w.strasse_hausnr}, {w.plz_ort}
-                            </div>
                           </div>
                         </div>
 
