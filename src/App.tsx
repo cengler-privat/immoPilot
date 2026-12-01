@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Building2,
+  CalendarClock,
   Cloud,
   CloudOff,
   FileSpreadsheet,
@@ -10,9 +11,11 @@ import {
   WifiOff,
   Zap,
 } from 'lucide-react';
+import { FristenDrawer } from './components/FristenDrawer';
 import { KiHelperDrawer } from './components/KiHelperDrawer';
 import { SettingsModal } from './components/SettingsModal';
 import { ImmoProvider, useImmo } from './store/useImmoStore';
+import { todayIso } from './utils/format';
 import { KiHubView } from './views/KiHubView';
 import { NkSteuerView } from './views/NkSteuerView';
 import { ObjekteView } from './views/ObjekteView';
@@ -48,6 +51,22 @@ function AppShell() {
   const { data, syncState, lastSyncedAt, isOnline, toast, syncNow } = useImmo();
   const [activeTab, setActiveTab] = useState<TabId>('hub');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [fristenOpen, setFristenOpen] = useState(false);
+
+  const dueFristenCount = useMemo(() => {
+    const now = new Date(`${todayIso()}T00:00:00Z`).getTime();
+    const in30Days = now + 30 * 86400000;
+    return (data.fristen || []).filter((f) => {
+      if (f.erledigt) return false;
+      const t = new Date(`${f.faellig_am}T00:00:00Z`).getTime();
+      return !Number.isNaN(t) && t <= in30Days;
+    }).length;
+  }, [data.fristen]);
+
+  const openFristenCount = useMemo(
+    () => (data.fristen || []).filter((f) => !f.erledigt).length,
+    [data.fristen]
+  );
 
   const lastChangeLabel = formatShortTimestamp(
     data.ki_protokoll[0]?.zeitstempel || lastSyncedAt
@@ -146,6 +165,31 @@ function AppShell() {
                   <Icon className="h-4 w-4" />
                   <span>{item.label}</span>
                 </button>
+                {item.id === 'hub' && (
+                  <button
+                    type="button"
+                    onClick={() => setFristenOpen(true)}
+                    className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
+                      fristenOpen
+                        ? 'bg-[#EAB308]/15 text-[#FACC15] ring-1 ring-[#EAB308]/35'
+                        : 'text-slate-400 hover:bg-[#141925] hover:text-slate-100'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <CalendarClock className="h-4 w-4" />
+                      <span>Fristen</span>
+                    </span>
+                    {dueFristenCount > 0 ? (
+                      <span className="tabular-nums rounded-full bg-[#EAB308] px-1.5 py-0.5 text-[10px] font-bold text-[#090B10]">
+                        {dueFristenCount}
+                      </span>
+                    ) : openFristenCount > 0 ? (
+                      <span className="tabular-nums rounded-full bg-[#141925] px-1.5 py-0.5 text-[10px] text-slate-400">
+                        {openFristenCount}
+                      </span>
+                    ) : null}
+                  </button>
+                )}
                 {(item.id === 'hub' || item.id === 'nk') && (
                   <hr className="my-2 border-[#262E42]" />
                 )}
@@ -179,6 +223,19 @@ function AppShell() {
           </div>
           <div className="flex items-center gap-2">
             {renderSyncBadge()}
+            <button
+              type="button"
+              onClick={() => setFristenOpen(true)}
+              aria-label="Fristen"
+              className="relative rounded-xl border border-[#262E42] bg-[#141925] p-2 text-slate-300 hover:text-[#FACC15]"
+            >
+              <CalendarClock className="h-4 w-4" />
+              {dueFristenCount > 0 && (
+                <span className="tabular-nums absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#EAB308] px-1 text-[9px] font-bold text-[#090B10]">
+                  {dueFristenCount}
+                </span>
+              )}
+            </button>
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
@@ -253,6 +310,7 @@ function AppShell() {
 
       {/* Einstellungen & API-Keys */}
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <FristenDrawer open={fristenOpen} onClose={() => setFristenOpen(false)} />
     </div>
   );
 }
