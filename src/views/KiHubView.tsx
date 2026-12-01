@@ -5,6 +5,8 @@ import {
   Building2,
   CalendarClock,
   Check,
+  ChevronDown,
+  ChevronRight,
   Clock,
   ExternalLink,
   FileText,
@@ -73,6 +75,8 @@ export function KiHubView({ onOpenSettings, onNavigate }: KiHubViewProps) {
   const [isDraggingHub, setIsDraggingHub] = useState(false);
   const [fristenOpen, setFristenOpen] = useState(false);
   const [debugPopoverOpen, setDebugPopoverOpen] = useState(false);
+  const [examplesOpen, setExamplesOpen] = useState(false);
+  const [protokollOpen, setProtokollOpen] = useState(false);
   const [bankAbgleich, setBankAbgleich] = useState<BankAbgleichResult | null>(null);
   const [pendingUpload, setPendingUpload] = useState<{
     file: UploadedSourceFile;
@@ -371,18 +375,34 @@ export function KiHubView({ onOpenSettings, onNavigate }: KiHubViewProps) {
           </button>
         </form>
 
-        {/* Schnelle Beispiel-Chips */}
-        <div className="mt-2.5 flex gap-1.5 overflow-x-auto pb-0.5">
-          {EXAMPLE_COMMANDS.map((ex) => (
-            <button
-              key={ex}
-              type="button"
-              onClick={() => setCommand(ex)}
-              className="shrink-0 rounded-full border border-[#262E42] bg-[#0E121B] px-2.5 py-1 text-[11px] text-slate-400 transition hover:border-[#EAB308]/50 hover:text-slate-200"
-            >
-              {ex}
-            </button>
-          ))}
+        {/* Schnelle Beispiel-Chips (standardmäßig eingeklappt) */}
+        <div className="mt-2.5">
+          <button
+            type="button"
+            onClick={() => setExamplesOpen((v) => !v)}
+            className="inline-flex items-center gap-1 text-[11px] text-slate-400 transition hover:text-[#FACC15]"
+          >
+            {examplesOpen ? (
+              <ChevronDown className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5" />
+            )}
+            <span>Beispiele für KI-Anweisungen</span>
+          </button>
+          {examplesOpen && (
+            <div className="mt-2 flex gap-1.5 overflow-x-auto pb-0.5">
+              {EXAMPLE_COMMANDS.map((ex) => (
+                <button
+                  key={ex}
+                  type="button"
+                  onClick={() => setCommand(ex)}
+                  className="shrink-0 rounded-full border border-[#262E42] bg-[#0E121B] px-2.5 py-1 text-[11px] text-slate-400 transition hover:border-[#EAB308]/50 hover:text-slate-200"
+                >
+                  {ex}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {cmdFeedback && (
@@ -623,84 +643,99 @@ export function KiHubView({ onOpenSettings, onNavigate }: KiHubViewProps) {
         )}
       </section>
 
-      {/* Lückenloses Änderungsprotokoll (KI_Protokoll) mit 1-Klick Undo */}
+      {/* Lückenloses Änderungsprotokoll (KI_Protokoll) – standardmäßig eingeklappt */}
       <section className="rounded-2xl border border-[#262E42] bg-[#141925] p-4">
-        <div className="mb-3 flex items-center justify-between">
+        <button
+          type="button"
+          onClick={() => setProtokollOpen((v) => !v)}
+          className="flex w-full items-center justify-between text-left"
+        >
           <div className="flex items-center gap-2">
+            {protokollOpen ? (
+              <ChevronDown className="h-4 w-4 text-slate-400" />
+            ) : (
+              <ChevronRight className="h-4 w-4 text-slate-400" />
+            )}
             <History className="h-4 w-4 text-[#EAB308]" />
             <h2 className="text-sm font-semibold text-white">Änderungsprotokoll</h2>
             <span className="tabular-nums rounded-full bg-[#0E121B] px-2 py-0.5 text-[10px] text-slate-400">
               {data.ki_protokoll.length}
             </span>
           </div>
-          <span className="text-[11px] text-slate-500">Vorher-/Nachher-Snapshot · 1-Klick Undo</span>
-        </div>
+          <span className="text-[11px] text-slate-500">
+            {protokollOpen ? 'Einklappen' : '1-Klick Undo · Anzeigen'}
+          </span>
+        </button>
 
-        {data.ki_protokoll.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[#262E42] bg-[#0E121B] py-6 text-center text-xs text-slate-500">
-            Jede KI-Anweisung, jeder Beleg-Upload und jede manuelle Änderung erscheint hier mit{' '}
-            <span className="text-[#FACC15]">↩ Undo</span>.
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {data.ki_protokoll.slice(0, 15).map((entry) => (
-              <div
-                key={entry.protokoll_id}
-                className={`flex items-center justify-between gap-3 rounded-xl border p-3 transition ${
-                  entry.rueckgaengig_gemacht
-                    ? 'border-[#262E42]/50 bg-[#0E121B]/50 opacity-55'
-                    : 'border-[#262E42] bg-[#0E121B]'
-                }`}
-              >
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span
-                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                        entry.quelle === 'KI_BEFEHL'
-                          ? 'bg-[#EAB308]/15 text-[#FACC15]'
-                          : entry.quelle === 'KI_UPLOAD'
-                          ? 'bg-sky-500/15 text-sky-300'
-                          : entry.quelle === 'UNDO'
-                          ? 'bg-purple-500/15 text-purple-300'
-                          : 'bg-slate-700/50 text-slate-300'
-                      }`}
-                    >
-                      {entry.quelle}
-                    </span>
-                    <span className="tabular-nums text-[10px] text-slate-500">
-                      {formatDateTimeDe(entry.zeitstempel)}
-                    </span>
+        {protokollOpen && (
+          <div className="mt-3">
+            {data.ki_protokoll.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[#262E42] bg-[#0E121B] py-6 text-center text-xs text-slate-500">
+                Jede KI-Anweisung, jeder Beleg-Upload und jede manuelle Änderung erscheint hier mit{' '}
+                <span className="text-[#FACC15]">↩ Undo</span>.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {data.ki_protokoll.slice(0, 15).map((entry) => (
+                  <div
+                    key={entry.protokoll_id}
+                    className={`flex items-center justify-between gap-3 rounded-xl border p-3 transition ${
+                      entry.rueckgaengig_gemacht
+                        ? 'border-[#262E42]/50 bg-[#0E121B]/50 opacity-55'
+                        : 'border-[#262E42] bg-[#0E121B]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                            entry.quelle === 'KI_BEFEHL'
+                              ? 'bg-[#EAB308]/15 text-[#FACC15]'
+                              : entry.quelle === 'KI_UPLOAD'
+                              ? 'bg-sky-500/15 text-sky-300'
+                              : entry.quelle === 'UNDO'
+                              ? 'bg-purple-500/15 text-purple-300'
+                              : 'bg-slate-700/50 text-slate-300'
+                          }`}
+                        >
+                          {entry.quelle}
+                        </span>
+                        <span className="tabular-nums text-[10px] text-slate-500">
+                          {formatDateTimeDe(entry.zeitstempel)}
+                        </span>
+                        {entry.rueckgaengig_gemacht && (
+                          <span className="text-[10px] text-slate-500">· rückgängig</span>
+                        )}
+                      </div>
+                      <div className="mt-1 text-xs text-slate-200">{entry.zusammenfassung}</div>
+                    </div>
+
+                    {!entry.rueckgaengig_gemacht && entry.quelle !== 'UNDO' && (
+                      <button
+                        type="button"
+                        onClick={() => undoProtokollEntry(entry.protokoll_id)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 transition hover:border-[#EAB308]/60 hover:text-[#FACC15]"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        Undo
+                      </button>
+                    )}
+
                     {entry.rueckgaengig_gemacht && (
-                      <span className="text-[10px] text-slate-500">· rückgängig</span>
+                      <button
+                        type="button"
+                        onClick={() => deleteProtokollEntry(entry.protokoll_id)}
+                        title="Rückgängig gemachten Eintrag endgültig aus Historie entfernen"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-[11px] font-medium text-slate-400 transition hover:border-red-500/50 hover:text-red-400"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        Löschen
+                      </button>
                     )}
                   </div>
-                  <div className="mt-1 text-xs text-slate-200">{entry.zusammenfassung}</div>
-                </div>
-
-                {!entry.rueckgaengig_gemacht && entry.quelle !== 'UNDO' && (
-                  <button
-                    type="button"
-                    onClick={() => undoProtokollEntry(entry.protokoll_id)}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 transition hover:border-[#EAB308]/60 hover:text-[#FACC15]"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                    Undo
-                  </button>
-                )}
-
-                {entry.rueckgaengig_gemacht && (
-                  <button
-                    type="button"
-                    onClick={() => deleteProtokollEntry(entry.protokoll_id)}
-                    title="Rückgängig gemachten Eintrag endgültig aus Historie entfernen"
-                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#262E42] bg-[#141925] px-2.5 py-1.5 text-[11px] font-medium text-slate-400 transition hover:border-red-500/50 hover:text-red-400"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                    Löschen
-                  </button>
-                )}
+                ))}
               </div>
-            ))}
+            )}
           </div>
         )}
       </section>

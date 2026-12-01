@@ -133,19 +133,23 @@ function AppShell() {
             const Icon = item.icon;
             const active = activeTab === item.id;
             return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-medium transition ${
-                  active
-                    ? 'bg-[#EAB308]/15 text-[#FACC15] ring-1 ring-[#EAB308]/35'
-                    : 'text-slate-400 hover:bg-[#141925] hover:text-slate-100'
-                }`}
-              >
-                <Icon className="h-4 w-4" />
-                <span>{item.label}</span>
-              </button>
+              <React.Fragment key={item.id}>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-medium transition ${
+                    active
+                      ? 'bg-[#EAB308]/15 text-[#FACC15] ring-1 ring-[#EAB308]/35'
+                      : 'text-slate-400 hover:bg-[#141925] hover:text-slate-100'
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                  <span>{item.label}</span>
+                </button>
+                {(item.id === 'hub' || item.id === 'nk') && (
+                  <hr className="my-2 border-[#262E42]" />
+                )}
+              </React.Fragment>
             );
           })}
         </nav>

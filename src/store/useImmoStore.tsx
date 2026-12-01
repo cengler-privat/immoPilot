@@ -372,25 +372,33 @@ export function ImmoProvider({ children }: { children: React.ReactNode }) {
       setSyncError(null);
       try {
         let stateToPush = snapshot;
-        // 3-Wege-ID-Merge vor dem Schreiben: holt zuerst den aktuellen Remote-Stand,
-        // damit neue Einträge vom anderen Gerät (Handy/Mac) niemals überschrieben werden!
-        try {
-          const { data: remote, meta: pullMeta } = await fetchAllFromSheets(
-            scriptUrl,
-            settingsRef.current.googleSyncSecret,
-            getProxyConfig()
-          );
-          saveMetaUrlsIfChanged(pullMeta);
-          if (remote) {
-            stateToPush = mergeImmoStates(lastRemoteRef.current, snapshot, remote);
-            if (stateToPush !== snapshot) {
-              dataRef.current = stateToPush;
-              setData(stateToPush);
-              persistLocal(stateToPush);
+        const hadPendingOffline = localStorage.getItem(STORAGE_PENDING_SYNC_KEY) === '1';
+        const needsPrePull =
+          hadPendingOffline ||
+          !lastRemoteRef.current ||
+          Date.now() - lastSyncAtRef.current > 45000;
+
+        // 3-Wege-ID-Merge vor dem Schreiben (bei >45s Pause oder Offline-Rückkehr):
+        // spart bei schnellen Folge-Änderungen den doppelten Apps-Script-Roundtrip!
+        if (needsPrePull) {
+          try {
+            const { data: remote, meta: pullMeta } = await fetchAllFromSheets(
+              scriptUrl,
+              settingsRef.current.googleSyncSecret,
+              getProxyConfig()
+            );
+            saveMetaUrlsIfChanged(pullMeta);
+            if (remote) {
+              stateToPush = mergeImmoStates(lastRemoteRef.current, snapshot, remote);
+              if (stateToPush !== snapshot) {
+                dataRef.current = stateToPush;
+                setData(stateToPush);
+                persistLocal(stateToPush);
+              }
             }
+          } catch {
+            // Falls Remote-Abruf vor Push scheitert (z.B. leeres Erst-Sheet), direkt lokalen Stand schreiben
           }
-        } catch {
-          // Falls Remote-Abruf vor Push scheitert (z.B. leeres Erst-Sheet), direkt lokalen Stand schreiben
         }
 
         const meta = await syncAllToSheets(
